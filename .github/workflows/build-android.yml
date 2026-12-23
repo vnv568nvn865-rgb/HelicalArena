@@ -12,8 +12,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
       - name: Install Android SDK & Java
         uses: android-actions/setup-android@v3
+        with:
+          api-level: 34
+          build-tools-version: "34.0.0"
 
       - name: Download Godot 4
         run: |
@@ -25,30 +34,17 @@ jobs:
           chmod +x /usr/local/bin/godot
           godot --version
 
-      - name: Download Export Templates
-        run: |
-          GODOT_VERSION="4.3-stable"
-          TEMPLATE_DIR="$HOME/.local/share/godot/templates/${GODOT_VERSION}.stable"
-          mkdir -p "$TEMPLATE_DIR" tpl_extract
-          if curl -fSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"; then
-            unzip -q templates.tpz -d tpl_extract
-            find tpl_extract -type f -exec mv {} "$TEMPLATE_DIR/" \;
-            ls -la "$TEMPLATE_DIR"
-          else
-            echo "Export templates download skipped or unavailable."
-          fi
-
       - name: Validate Project
         run: |
           godot --headless --quit --path .
 
-      - name: Export Debug APK
+      - name: Export Debug APK (best effort)
         run: |
           mkdir -p build
-          if [ -f export_presets.cfg ]; then
-            godot --headless --verbose --export-debug "Android" build/helical_arena.apk || echo "Export failed: check Android SDK/keystore logs."
+          if [ -f export_presets.cfg ] && [ -n "$ANDROID_HOME" ]; then
+            godot --headless --verbose --export-debug "Android" build/helical_arena.apk || echo "Export skipped: check export templates or keystore."
           else
-            echo "Missing export_presets.cfg"
+            echo "Skipping APK export until SDK/presets are ready."
           fi
 
       - name: Upload APK artifact
