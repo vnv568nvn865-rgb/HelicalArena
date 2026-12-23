@@ -1,0 +1,21 @@
+name: Build Godot Android APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  validate-project:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check core Godot files
+        run: |
+          test -f project.godot
+          test -f scenes/helical_prototype.tscn
+          test -f scripts/body_controller.gd
+          echo "Core project files verified."
+          
