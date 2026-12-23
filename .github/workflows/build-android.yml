@@ -61,7 +61,7 @@ jobs:
           chmod +x /usr/local/bin/godot
           godot --version
 
-          TPL_DIR="$HOME/.local/share/godot/templates/4.8.stable"
+          TPL_DIR="$HOME/.local/share/godot/export_templates/4.8.stable"
           mkdir -p "$TPL_DIR" /tmp/tpl_extract
           curl -fSL --retry 3 -o /tmp/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
           unzip -q /tmp/templates.tpz -d /tmp/tpl_extract
@@ -79,7 +79,7 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          JAVA_DIR="${JAVA_HOME:-${steps.java.outputs.path}}"
+          JAVA_DIR="$JAVA_HOME"
           cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
