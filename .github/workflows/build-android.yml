@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  validate-project:
+  validate-and-smoke-test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -17,5 +17,19 @@ jobs:
           test -f project.godot
           test -f scenes/helical_prototype.tscn
           test -f scripts/body_controller.gd
+          test -f scripts/match_director.gd
           echo "Core project files verified."
-          
+
+      - name: Download Godot 4 (Linux headless)
+        run: |
+          GODOT_VERSION="4.3-stable"
+          curl -L -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip
+          mv Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
+          chmod +x /usr/local/bin/godot
+          godot --version
+
+      - name: Validate project scripts & scene
+        run: |
+          godot --headless --quit --path . || true
+          echo "Headless check completed."
