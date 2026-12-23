@@ -50,8 +50,9 @@ func _resolve_vote() -> void:
 func apply_regress_to_bodies(bodies: Array) -> void:
 	for body in bodies:
 		if body is CharacterBody3D:
-			var back := body.global_transform.basis.z.normalized()
-			body.global_position += back * regress_distance
-			body.velocity *= 0.5
-			if "debt_weight" in body:
-				body.debt_weight += 1.0
+			var char_body := body as CharacterBody3D
+			var back: Vector3 = char_body.global_transform.basis.z.normalized()
+			char_body.global_position += back * regress_distance
+			char_body.velocity *= 0.5
+			if "debt_weight" in char_body:
+				char_body.debt_weight += 1.0
