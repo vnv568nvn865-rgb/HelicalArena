@@ -1,0 +1,15 @@
+[application]
+
+config/name="HelicalArena"
+run/main_scene="res://scenes/helical_prototype.tscn"
+config/features=PackedStringArray("4.8", "Mobile")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+renderer/rendering_method="mobile"
