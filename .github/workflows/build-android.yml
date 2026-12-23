@@ -17,6 +17,7 @@ jobs:
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
+        id: java
         with:
           distribution: "temurin"
           java-version: "17"
@@ -33,46 +34,41 @@ jobs:
           )
           DOWNLOADED=0
           for url in "${URLS[@]}"; do
-            echo "Trying $url"
             if curl -fsSL --retry 3 --retry-delay 2 -o "$ZIP_PATH" "$url"; then
               DOWNLOADED=1
               break
             fi
           done
-          if [ "$DOWNLOADED" -eq 0 ]; then
-            echo "Failed to download Android command line tools from all mirrors."
-            exit 1
-          fi
+          test "$DOWNLOADED" -eq 1
           rm -rf /tmp/cmdtools_extract
           mkdir -p /tmp/cmdtools_extract
           unzip -q "$ZIP_PATH" -d /tmp/cmdtools_extract
           rm -rf "$ANDROID_HOME/cmdline-tools/latest"
           mv /tmp/cmdtools_extract/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
-
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      - name: Download Godot 4 & Export Templates
+      - name: Download Godot 4.8 & Export Templates
         run: |
           set -e
-          GODOT_VERSION="4.3-stable"
+          GODOT_VERSION="4.8-stable"
           curl -fSL --retry 3 -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
           unzip -q godot.zip
           mv Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
           chmod +x /usr/local/bin/godot
           godot --version
 
-          TPL_DIR="$HOME/.local/share/godot/templates/${GODOT_VERSION}.stable"
+          TPL_DIR="$HOME/.local/share/godot/templates/4.8.stable"
           mkdir -p "$TPL_DIR" /tmp/tpl_extract
           curl -fSL --retry 3 -o /tmp/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
           unzip -q /tmp/templates.tpz -d /tmp/tpl_extract
           find /tmp/tpl_extract -type f -exec mv {} "$TPL_DIR/" \;
           ls -la "$TPL_DIR"
 
-      - name: Setup Debug Keystore & Godot Config
+      - name: Setup Debug Keystore & Godot 4.8 Config
         run: |
           set -e
           mkdir -p "$HOME/.android" "$HOME/.config/godot"
@@ -83,14 +79,16 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          JAVA_DIR="${JAVA_HOME:-${steps.java.outputs.path}}"
+          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
           export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_DIR"
           export/android/debug_keystore = "$DEBUG_KS"
           export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_password = "android"
+          export/android/debug_keystore_pass = "android"
           EOF
 
       - name: Validate Project
