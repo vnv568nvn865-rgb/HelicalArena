@@ -72,6 +72,27 @@ jobs:
           find /tmp/tpl_extract -type f -exec mv {} "$TPL_DIR/" \;
           ls -la "$TPL_DIR"
 
+      - name: Setup Debug Keystore & Godot Config
+        run: |
+          set -e
+          mkdir -p "$HOME/.android" "$HOME/.config/godot"
+          DEBUG_KS="$HOME/.android/debug.keystore"
+          if [ ! -f "$DEBUG_KS" ]; then
+            keytool -genkeypair -v -keystore "$DEBUG_KS" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/debug_keystore = "$DEBUG_KS"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_password = "android"
+          EOF
+
       - name: Validate Project
         run: |
           godot --headless --quit --path .
