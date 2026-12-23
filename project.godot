@@ -1,15 +1,11 @@
+config_version=5
+
 [application]
 
-config/name="HelicalArena"
+config/name="Helical Arena"
 run/main_scene="res://scenes/helical_prototype.tscn"
-config/features=PackedStringArray("4.8", "Mobile")
-
-[display]
-
-window/size/viewport_width=1280
-window/size/viewport_height=720
-window/stretch/mode="canvas_items"
+config/features=PackedStringArray("4.8", "Forward Plus")
 
 [rendering]
 
-renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
