@@ -55,7 +55,7 @@ jobs:
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      - name: Download Godot 4
+      - name: Download Godot 4 & Export Templates
         run: |
           set -e
           GODOT_VERSION="4.3-stable"
@@ -65,23 +65,27 @@ jobs:
           chmod +x /usr/local/bin/godot
           godot --version
 
+          TPL_DIR="$HOME/.local/share/godot/templates/${GODOT_VERSION}.stable"
+          mkdir -p "$TPL_DIR" /tmp/tpl_extract
+          curl -fSL --retry 3 -o /tmp/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q /tmp/templates.tpz -d /tmp/tpl_extract
+          find /tmp/tpl_extract -type f -exec mv {} "$TPL_DIR/" \;
+          ls -la "$TPL_DIR"
+
       - name: Validate Project
         run: |
           godot --headless --quit --path .
 
-      - name: Export Debug APK (best effort)
+      - name: Export Debug APK
         run: |
+          set -e
           mkdir -p build
-          if [ -f export_presets.cfg ] && [ -d "$ANDROID_HOME/platforms/android-34" ]; then
-            godot --headless --verbose --export-debug "Android" build/helical_arena.apk || echo "Export skipped: check export templates or keystore."
-          else
-            echo "Skipping APK export until SDK/presets are ready."
-          fi
+          test -f export_presets.cfg
+          godot --headless --verbose --export-debug "Android" build/helical_arena.apk
+          ls -lh build/helical_arena.apk
 
       - name: Upload APK artifact
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: helical-arena-debug-apk
           path: build/helical_arena.apk
-          if-no-files-found: ignore
