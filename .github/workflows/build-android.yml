@@ -8,6 +8,8 @@ on:
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,11 +26,9 @@ jobs:
           chmod +x /usr/local/bin/godot
 
           mkdir -p ~/.local/share/godot/templates/${GODOT_VERSION}.stable
-          curl -sL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.tpz" || true
-          if [ -s templates.tpz ]; then
-            unzip -q templates.tpz -d tpl_extract
-            find tpl_extract -type f -exec mv {} ~/.local/share/godot/templates/${GODOT_VERSION}.stable/ \;
-          fi
+          curl -sL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q templates.tpz -d tpl_extract
+          find tpl_extract/templates -maxdepth 1 -type f -exec mv {} ~/.local/share/godot/templates/${GODOT_VERSION}.stable/ \;
 
       - name: Headless validation
         run: |
@@ -37,12 +37,11 @@ jobs:
       - name: Export Debug APK
         run: |
           mkdir -p build
-          godot --headless --export-debug "Android" build/helical_arena.apk || echo "Export needs Android SDK/keystore tuning"
+          godot --headless --verbose --export-debug "Android" build/helical_arena.apk
 
-      - name: Upload APK artifact (if built)
+      - name: Upload APK artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: helical-arena-debug-apk
           path: build/helical_arena.apk
-          if-no-files-found: ignore
