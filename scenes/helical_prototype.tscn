@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://scripts/vote_30m_system.gd" id="4_vote"]
 [ext_resource type="Script" path="res://scripts/mobile_controls.gd" id="5_controls"]
 [ext_resource type="Script" path="res://scripts/hud_overlay.gd" id="6_hud"]
+[ext_resource type="Script" path="res://scripts/view_rescue.gd" id="7_rescue"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
 size = Vector3(60, 1, 60)
@@ -67,3 +68,6 @@ script = ExtResource("5_controls")
 
 [node name="HudOverlay" type="CanvasLayer" parent="."]
 script = ExtResource("6_hud")
+
+[node name="ViewRescue" type="Node" parent="."]
+script = ExtResource("7_rescue")
