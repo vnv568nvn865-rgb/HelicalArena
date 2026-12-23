@@ -15,7 +15,7 @@ signal match_ended
 
 var elapsed_sec: float = 0.0
 var active_body_index: int = 0
-var bodies: Array = []
+var bodies: Array[CharacterBody3D] = []
 var triggered_windows: Array[int] = []
 var is_finished: bool = false
 
@@ -23,9 +23,11 @@ var curses_node: Node = null
 var vote_node: Node = null
 
 func _ready() -> void:
-	for child in get_parent().get_children():
-		if child is CharacterBody3D:
-			bodies.append(child)
+	var parent_node := get_parent()
+	if parent_node != null:
+		for child in parent_node.get_children():
+			if child is CharacterBody3D:
+				bodies.append(child as CharacterBody3D)
 
 	if has_node(curses_node_path):
 		curses_node = get_node(curses_node_path)
@@ -76,7 +78,7 @@ func switch_to_body(target_index: int) -> void:
 	var old_body: CharacterBody3D = bodies[active_body_index]
 	var new_body: CharacterBody3D = bodies[wrapped_index]
 
-	var inherited_velocity := old_body.velocity
+	var inherited_velocity: Vector3 = old_body.velocity
 	var inherited_debt: float = old_body.debt_weight if "debt_weight" in old_body else 0.0
 
 	new_body.velocity = inherited_velocity
@@ -95,14 +97,14 @@ func cycle_next_body() -> void:
 func trigger_active_dash() -> void:
 	if bodies.is_empty():
 		return
-	var active_body = bodies[active_body_index]
+	var active_body: CharacterBody3D = bodies[active_body_index]
 	if active_body.has_method("trigger_dash"):
 		active_body.trigger_dash()
 
 func set_steer_input(value: float) -> void:
 	if bodies.is_empty():
 		return
-	var active_body = bodies[active_body_index]
+	var active_body: CharacterBody3D = bodies[active_body_index]
 	if "steer_input" in active_body:
 		active_body.steer_input = clampf(value, -1.0, 1.0)
 
@@ -118,7 +120,8 @@ func _apply_greedy_center_pull(delta: float, progress: float) -> void:
 	var pull := greedy_center_pull + (max_center_pull_bonus * progress)
 	for body in bodies:
 		if body is CharacterBody3D:
-			var to_center := Vector3.ZERO - body.global_position
+			var char_body := body as CharacterBody3D
+			var to_center: Vector3 = Vector3.ZERO - char_body.global_position
 			to_center.y = 0.0
 			if to_center.length() > 0.1:
-				body.velocity += to_center.normalized() * pull * delta
+				char_body.velocity += to_center.normalized() * pull * delta
