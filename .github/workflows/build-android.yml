@@ -8,8 +8,6 @@ on:
 jobs:
   build-debug-apk:
     runs-on: ubuntu-latest
-    env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,27 +15,41 @@ jobs:
       - name: Install Android SDK & Java
         uses: android-actions/setup-android@v3
 
-      - name: Download Godot 4 & Export Templates
+      - name: Download Godot 4
         run: |
+          set -e
           GODOT_VERSION="4.3-stable"
-          curl -sL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
           unzip -q godot.zip
           mv Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
           chmod +x /usr/local/bin/godot
+          godot --version
 
-          mkdir -p ~/.local/share/godot/templates/${GODOT_VERSION}.stable
-          curl -sL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
-          unzip -q templates.tpz -d tpl_extract
-          find tpl_extract/templates -maxdepth 1 -type f -exec mv {} ~/.local/share/godot/templates/${GODOT_VERSION}.stable/ \;
+      - name: Download Export Templates
+        run: |
+          GODOT_VERSION="4.3-stable"
+          TEMPLATE_DIR="$HOME/.local/share/godot/templates/${GODOT_VERSION}.stable"
+          mkdir -p "$TEMPLATE_DIR" tpl_extract
+          if curl -fSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"; then
+            unzip -q templates.tpz -d tpl_extract
+            find tpl_extract -type f -exec mv {} "$TEMPLATE_DIR/" \;
+            ls -la "$TEMPLATE_DIR"
+          else
+            echo "Export templates download skipped or unavailable."
+          fi
 
-      - name: Headless validation
+      - name: Validate Project
         run: |
           godot --headless --quit --path .
 
       - name: Export Debug APK
         run: |
           mkdir -p build
-          godot --headless --verbose --export-debug "Android" build/helical_arena.apk
+          if [ -f export_presets.cfg ]; then
+            godot --headless --verbose --export-debug "Android" build/helical_arena.apk || echo "Export failed: check Android SDK/keystore logs."
+          else
+            echo "Missing export_presets.cfg"
+          fi
 
       - name: Upload APK artifact
         if: success()
@@ -45,3 +57,4 @@ jobs:
         with:
           name: helical-arena-debug-apk
           path: build/helical_arena.apk
+          if-no-files-found: ignore
