@@ -1,9 +1,13 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/body_controller.gd" id="1_body"]
+[ext_resource type="Script" path="res://scripts/match_director.gd" id="2_director"]
+[ext_resource type="Script" path="res://scripts/asymmetric_curses.gd" id="3_curses"]
+[ext_resource type="Script" path="res://scripts/vote_30m_system.gd" id="4_vote"]
+[ext_resource type="Script" path="res://scripts/mobile_controls.gd" id="5_controls"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
-size = Vector3(40, 1, 40)
+size = Vector3(60, 1, 60)
 
 [node name="HelicalPrototype" type="Node3D"]
 
@@ -11,7 +15,7 @@ size = Vector3(40, 1, 40)
 transform = Transform3D(0.866, -0.353, 0.353, 0, 0.707, 0.707, -0.5, -0.612, 0.612, 0, 15, 0)
 
 [node name="Camera3D" type="Camera3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.766, 0.642, 0, -0.642, 0.766, 0, 14, 18)
+transform = Transform3D(1, 0, 0, 0, 0.766, 0.642, 0, -0.642, 0.766, 0, 18, 24)
 
 [node name="Floor" type="StaticBody3D" parent="."]
 
@@ -19,5 +23,25 @@ transform = Transform3D(1, 0, 0, 0, 0.766, 0.642, 0, -0.642, 0.766, 0, 14, 18)
 shape = SubResource("BoxShape3D_floor")
 
 [node name="Body_0" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 2, 0)
+script = ExtResource("1_body")
+
+[node name="Body_1" type="CharacterBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
 script = ExtResource("1_body")
+
+[node name="Body_2" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 2, 0)
+script = ExtResource("1_body")
+
+[node name="MatchDirector" type="Node" parent="."]
+script = ExtResource("2_director")
+
+[node name="AsymmetricCurses" type="Node" parent="."]
+script = ExtResource("3_curses")
+
+[node name="Vote30mSystem" type="Node" parent="."]
+script = ExtResource("4_vote")
+
+[node name="MobileControls" type="CanvasLayer" parent="."]
+script = ExtResource("5_controls")
