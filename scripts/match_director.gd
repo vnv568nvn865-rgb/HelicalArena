@@ -18,16 +18,22 @@ var players := {}
 var minimap: Control
 var root: Control
 var wallet := 0
+var best_time := -1.0
 var owned: Array = []
 var item := -1
 var worn := -1
 var muted := false
 var hud: Label
+var flow_label: Label
 var result: Label
 var layer: CanvasLayer
 var _app_paused := false
 var _map_timer := 0.0
 var _music_player: AudioStreamPlayer
+var _flow := 0
+var _flow_timer := 0.0
+var _race_elapsed := 0.0
+var _base_fov := 75.0
 
 func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	bodies = list
@@ -35,6 +41,9 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	if bodies.is_empty():
 		return
 	bodies[0].controlled = true
+
+	if camera != null and is_instance_valid(camera):
+		_base_fov = camera.fov
 
 	if layer != null and is_instance_valid(layer):
 		layer.queue_free()
@@ -56,30 +65,37 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	layer.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	hud = _label(30)
-	_anchor(hud, 0.0, 0.0, 1.0, 0.0, Rect2(0, 16, 0, 90))
-	result = _label(72)
-	_anchor(result, 0.0, 0.3, 1.0, 0.3, Rect2(0, 0, 0, 100))
+	hud = _label(28)
+	_anchor(hud, 0.0, 0.0, 0.72, 0.0, Rect2(20, 14, 0, 96))
+	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
-	_button("LEFT", 0.0, Rect2(90, -190, 180, 140))
-	_button("BOOST", 0.0, Rect2(90, -350, 180, 140))
-	_button("RIGHT", 1.0, Rect2(-270, -190, 180, 140))
-	_button("JUMP", 1.0, Rect2(-270, -350, 180, 140))
-	_button("PLAY", 0.5, Rect2(-150, -250, 300, 120))
+	flow_label = _label(32)
+	_anchor(flow_label, 0.0, 0.14, 0.55, 0.0, Rect2(20, 0, 0, 48))
+	flow_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	flow_label.modulate = Color(0.3, 1.0, 0.9)
+
+	result = _label(68)
+	_anchor(result, 0.0, 0.28, 1.0, 0.3, Rect2(0, 0, 0, 130))
+
+	_button("LEFT", 0.0, Rect2(80, -195, 190, 145), Color(0.15, 0.45, 0.95, 0.35))
+	_button("BOOST", 0.0, Rect2(80, -355, 190, 145), Color(0.0, 0.85, 0.95, 0.42))
+	_button("RIGHT", 1.0, Rect2(-270, -195, 190, 145), Color(0.15, 0.45, 0.95, 0.35))
+	_button("JUMP", 1.0, Rect2(-270, -355, 190, 145), Color(1.0, 0.72, 0.15, 0.42))
+	_button("PLAY", 0.5, Rect2(-165, -255, 330, 125), Color(0.1, 0.82, 0.45, 0.65))
 
 	minimap = Control.new()
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(minimap)
-	_anchor(minimap, 1.0, 0.0, 1.0, 0.0, Rect2(-290, 30, 200, 200))
+	_anchor(minimap, 1.0, 0.0, 1.0, 0.0, Rect2(-290, 24, 210, 210))
 	minimap.draw.connect(_draw_map)
 
 	for key in ["jump", "boost", "hit", "beep", "go", "shield", "spring", "slow", "coin"]:
 		_load_sfx(key)
 	_load_music()
 
-	_button("SHOP", 0.5, Rect2(-310, -115, 200, 80))
-	_button("BUY", 0.5, Rect2(-100, -115, 200, 80))
-	_button("SOUND", 0.5, Rect2(110, -115, 200, 80))
+	_button("SHOP", 0.5, Rect2(-325, -118, 205, 82), Color(0.2, 0.22, 0.3, 0.6))
+	_button("BUY", 0.5, Rect2(-102, -118, 205, 82), Color(0.95, 0.68, 0.1, 0.6))
+	_button("SOUND", 0.5, Rect2(121, -118, 205, 82), Color(0.2, 0.22, 0.3, 0.6))
 
 	var file := ConfigFile.new()
 	if file.load("user://save.cfg") == OK:
@@ -87,6 +103,7 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 		owned = file.get_value("p", "owned", [])
 		worn = file.get_value("p", "worn", -1)
 		muted = file.get_value("p", "muted", false)
+		best_time = file.get_value("p", "best_time", -1.0)
 	AudioServer.set_bus_mute(0, muted)
 	bodies[0].wear(worn)
 
@@ -122,9 +139,9 @@ func _anchor(c: Control, l: float, t: float, r: float, b: float, rect: Rect2) ->
 	c.offset_right = rect.position.x + rect.size.x
 	c.offset_bottom = rect.position.y + rect.size.y
 
-func _button(key: String, side: float, rect: Rect2) -> void:
+func _button(key: String, side: float, rect: Rect2, tint := Color(1, 1, 1, 0.25)) -> void:
 	var panel := ColorRect.new()
-	panel.color = Color(1, 1, 1, 0.22)
+	panel.color = tint
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(panel)
 	_anchor(panel, side, 1.0, side, 1.0, rect)
@@ -182,13 +199,16 @@ func _clash() -> void:
 			if loser.shield <= 0.0:
 				loser.speed *= 0.4
 				loser.safe = 1.0
+				if loser == bodies[0]:
+					_flow = 0
+					_flow_timer = 0.0
 
 func _draw_map() -> void:
 	if minimap == null or bodies.is_empty():
 		return
 	var half := minimap.size / 2.0
 	var k := half.x / 155.0
-	minimap.draw_circle(half, half.x, Color(0, 0, 0, 0.45))
+	minimap.draw_circle(half, half.x, Color(0.03, 0.05, 0.1, 0.55))
 	for body in bodies:
 		var track = body.track
 		if track == null:
@@ -197,14 +217,14 @@ func _draw_map() -> void:
 		for i in 25:
 			var p: Vector3 = track.point(body.lane, track.length * i / 24.0, 0.0)
 			line.append(half + Vector2(p.x, p.z) * k)
-		minimap.draw_polyline(line, Color(track.COLORS[body.lane], 0.5), 2.0)
+		minimap.draw_polyline(line, Color(track.COLORS[body.lane], 0.55), 2.2)
 	for body in bodies:
 		var track = body.track
 		if track == null:
 			continue
 		var dot := half + Vector2(body.position.x, body.position.z) * k
-		minimap.draw_circle(dot, 7.0 if body.lane == 0 else 5.0, track.COLORS[body.lane])
-	minimap.draw_circle(half, 5.0, Color.WHITE)
+		minimap.draw_circle(dot, 8.0 if body.lane == 0 else 5.5, track.COLORS[body.lane])
+	minimap.draw_circle(half, 4.5, Color.WHITE)
 
 func _label(font: int, parent: Node = null) -> Label:
 	var l := Label.new()
@@ -226,6 +246,7 @@ func _save() -> void:
 	file.set_value("p", "owned", owned)
 	file.set_value("p", "worn", worn)
 	file.set_value("p", "muted", muted)
+	file.set_value("p", "best_time", best_time)
 	file.save("user://save.cfg")
 
 func _shop(key: String) -> void:
@@ -265,6 +286,9 @@ func restart() -> void:
 		if track.has_method("reset_coins"):
 			track.reset_coins()
 	time_left = ROUND
+	_race_elapsed = 0.0
+	_flow = 0
+	_flow_timer = 0.0
 	over = false
 	started = true
 	wait = 3.0
@@ -273,7 +297,10 @@ func restart() -> void:
 	if buttons.has("PLAY") and is_instance_valid(buttons["PLAY"]):
 		buttons["PLAY"].visible = false
 	for b in bodies:
-		b.reset()
+		if b.has_method("reset_state"):
+			b.reset_state()
+		else:
+			b.reset()
 
 func _input(event: InputEvent) -> void:
 	if _app_paused:
@@ -301,6 +328,11 @@ func _process(delta: float) -> void:
 	if _app_paused or bodies.is_empty():
 		return
 	var dt := minf(delta, 0.05)
+	if _flow_timer > 0.0:
+		_flow_timer = maxf(_flow_timer - dt, 0.0)
+		if _flow_timer <= 0.0:
+			_flow = 0
+
 	if started and not over:
 		if wait > 0.0:
 			var count := ceili(wait)
@@ -314,6 +346,7 @@ func _process(delta: float) -> void:
 				_play_sound("go")
 		else:
 			time_left -= dt
+			_race_elapsed += dt
 			for b in bodies:
 				b.step(dt)
 			var ranking := _ranking()
@@ -327,14 +360,24 @@ func _process(delta: float) -> void:
 						b.sfx = ""
 			_clash()
 			if bodies[0].got > 0:
-				wallet += bodies[0].got
+				var gained: int = bodies[0].got
+				_flow += gained
+				_flow_timer = 4.5
+				var bonus := int(_flow / 3)
+				wallet += gained + bonus
 				bodies[0].got = 0
+				if _flow >= 3 and bodies[0].boost < 0.35:
+					bodies[0].boost = maxf(bodies[0].boost, 0.35)
+			if bodies[0].sfx == "hit":
+				_flow = 0
+				_flow_timer = 0.0
 			if bodies[0].sfx != "":
 				_play_sound(bodies[0].sfx)
 				bodies[0].sfx = ""
 			var lead = ranking[0]
 			if time_left <= 0.0 or (lead.track != null and lead.s >= lead.track.length):
 				_finish()
+
 	if buttons.has("BOOST") and is_instance_valid(buttons["BOOST"]):
 		buttons["BOOST"].modulate.a = 0.35 if bodies[0].cooldown > 0.0 else 1.0
 	_camera(dt)
@@ -355,20 +398,30 @@ func _hud() -> void:
 	for b in _ranking():
 		var track_len: float = float(b.track.length) if b.track != null else 1.0
 		parts.append("%s %d%%" % [NAMES[b.lane], int(100.0 * b.s / maxf(track_len, 0.001))])
-	hud.text = "v9   %d:%02d   COINS %d\n%s" % [t / 60, t % 60, wallet, "  >  ".join(parts)]
+	var best_txt := "--:--" if best_time < 0.0 else "%d:%02d" % [int(best_time) / 60, int(best_time) % 60]
+	hud.text = "v10   %d:%02d   COINS %d   BEST %s\n%s" % [t / 60, t % 60, wallet, best_txt, "  >  ".join(parts)]
+	if flow_label != null and is_instance_valid(flow_label):
+		if _flow >= 2 and started and not over:
+			flow_label.visible = true
+			flow_label.text = "FLOW x%d  (%.1fs)" % [_flow, _flow_timer]
+		else:
+			flow_label.visible = false
 
 func _finish() -> void:
 	over = true
 	_menu(true)
-	_save()
 	var ranking := _ranking()
 	var winner: int = ranking[0].lane
-	result.text = "YOU WIN!" if winner == 0 else "%s WINS" % NAMES[winner]
+	if winner == 0 and (best_time < 0.0 or _race_elapsed < best_time):
+		best_time = _race_elapsed
+	_save()
+	var best_txt := "%d:%02d" % [int(best_time) / 60, int(best_time) % 60] if best_time >= 0.0 else "--:--"
+	result.text = ("YOU WIN!  BEST %s" % best_txt) if winner == 0 else "%s WINS" % NAMES[winner]
 	if buttons.has("PLAY") and is_instance_valid(buttons["PLAY"]):
 		buttons["PLAY"].visible = true
 		buttons["PLAY"].get_child(0).text = "PLAY AGAIN"
 
-func _camera(_delta: float) -> void:
+func _camera(delta: float) -> void:
 	if camera == null or bodies.is_empty():
 		return
 	var b: Node3D = bodies[0]
@@ -383,6 +436,15 @@ func _camera(_delta: float) -> void:
 		ahead = ahead.normalized()
 	else:
 		ahead = Vector3.FORWARD
+	var target_fov := _base_fov
+	if b.boost > 0.0:
+		target_fov += 11.0
+	elif b.spring > 0.0:
+		target_fov += 6.0
+	elif b.slowed > 0.0 or b.mud > 0.0:
+		target_fov -= 5.0
+	camera.fov = lerpf(camera.fov, target_fov, minf(delta * 7.0, 1.0))
+
 	camera.position = b.position - ahead * 9.0 + Vector3(0, 5.0, 0)
 	camera.look_at(b.position + ahead * 7.0 + Vector3(0, 1.5, 0))
 	var shake: float = b.shook
