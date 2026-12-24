@@ -1,7 +1,7 @@
 extends Node3D
 
 const BASE := 11.0
-const SLOPE_STEP := 0.35
+const SLOPE_STEP := 1.0
 
 var lane := 0
 var track
@@ -49,7 +49,6 @@ func setup(index: int, color: Color, owner_track) -> void:
 	torso.height = 1.0
 	_part(torso, Vector3(0, 1.15, 0), color, pivot)
 
-	# ثعلب (أنت) وأرنب ودب، برأس كبير
 	var fur_list := [Color(1.0, 0.5, 0.15), Color(0.85, 0.87, 0.95), Color(0.6, 0.4, 0.2)]
 	var fur: Color = fur_list[clampi(index, 0, fur_list.size() - 1)]
 	var skin := fur
@@ -69,22 +68,6 @@ func setup(index: int, color: Color, owner_track) -> void:
 
 	_part(_round(0.3 if index == 0 else 0.2), Vector3(0, 0.95, 0.5), Color.WHITE, pivot)
 
-	if dust == null or not is_instance_valid(dust):
-		dust = CPUParticles3D.new()
-		var puff := _round(0.12)
-		if track != null and track.has_method("material"):
-			puff.material = track.material(Color(0.85, 0.8, 0.7))
-		dust.mesh = puff
-		dust.amount = 10
-		dust.lifetime = 0.45
-		dust.local_coords = false
-		dust.direction = Vector3(0, 1, 0)
-		dust.initial_velocity_min = 0.5
-		dust.initial_velocity_max = 1.8
-		dust.position = Vector3(0, 0.15, 0.3)
-		add_child(dust)
-
-	# رجلان ثم ذراعان، كل طرف يتأرجح من مفصله
 	for limb in [[-0.18, 0.75, 0.75, Color(0.15, 0.15, 0.25)], [0.18, 0.75, 0.75, Color(0.15, 0.15, 0.25)], [-0.48, 1.45, 0.65, skin], [0.48, 1.45, 0.65, skin]]:
 		var joint := Node3D.new()
 		joint.position = Vector3(limb[0], limb[1], 0)
@@ -110,8 +93,8 @@ func _round(radius: float) -> SphereMesh:
 	var mesh := SphereMesh.new()
 	mesh.radius = radius
 	mesh.height = radius * 2.0
-	mesh.radial_segments = 12
-	mesh.rings = 6
+	mesh.radial_segments = 10
+	mesh.rings = 5
 	return mesh
 
 func _part(mesh: PrimitiveMesh, pos: Vector3, color: Color, parent: Node3D) -> MeshInstance3D:
@@ -207,7 +190,6 @@ func step(delta: float) -> void:
 	if height <= 0.0:
 		rise = 0.0
 
-	# المنحدر بكاش قصير المدى: الصعود يبطئ والنزول يسرّع
 	var slope := _get_slope()
 	var target := clampf(BASE - slope * 18.0, 6.0, 17.0)
 	if boost > 0.0:
@@ -300,8 +282,6 @@ func _apply(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, atan2(-ahead.x, -ahead.z), minf(delta * 10.0, 1.0))
 	if pivot != null and is_instance_valid(pivot):
 		pivot.rotation.z = lerpf(pivot.rotation.z, -steer * 0.3, minf(delta * 8.0, 1.0))
-	if dust != null and is_instance_valid(dust):
-		dust.emitting = speed > 4.0 and height <= 0.0
 	if marker != null and is_instance_valid(marker):
 		marker.visible = controlled
 	if bubble != null and is_instance_valid(bubble):
