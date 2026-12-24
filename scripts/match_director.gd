@@ -3,6 +3,8 @@ extends Node
 const ROUND := 180.0
 const NAMES := ["YOU", "BLUE", "YELLOW"]
 const SHOP := [["CAP", 10], ["CROWN", 30], ["PARTY HAT", 20]]
+const SFX_DIR := "res://assets/sfx"
+const AUDIO_EXTS := PackedStringArray(["ogg", "wav", "mp3"])
 
 var bodies: Array = []
 var camera: Camera3D
@@ -25,6 +27,9 @@ var result: Label
 var layer: CanvasLayer
 var _confetti_mats: Array[StandardMaterial3D] = []
 var _confetti_mesh: BoxMesh
+var _app_paused := false
+var _map_accum := 0.0
+var _music_player: AudioStreamPlayer
 
 func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	bodies = list
@@ -41,7 +46,6 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	layer = CanvasLayer.new()
 	add_child(layer)
 
-	# قياس ثابت للواجهة مهما كانت إعدادات المشروع
 	DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	var window := get_window()
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
@@ -49,7 +53,7 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	window.content_scale_size = Vector2i(1280, 720)
 
 	root = Control.new()
-	root.layout_direction = Control.LAYOUT_DIRECTION_LTR  # يمنع عكس الأزرار على الهواتف العربية
+	root.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -59,7 +63,6 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	result = _label(72)
 	_anchor(result, 0.0, 0.3, 1.0, 0.3, Rect2(0, 0, 0, 100))
 
-	# الأزرار مثبتة على الزوايا: x = المسافة من الحافة، y = من الأسفل
 	_button("LEFT", 0.0, Rect2(90, -190, 180, 140))
 	_button("BOOST", 0.0, Rect2(90, -350, 180, 140))
 	_button("RIGHT", 1.0, Rect2(-270, -190, 180, 140))
@@ -103,6 +106,21 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 		buttons["PLAY"].visible = true
 	result.text = "HELICAL ARENA"
 
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			_app_paused = true
+			AudioServer.set_bus_mute(0, true)
+			if _music_player != null and is_instance_valid(_music_player):
+				_music_player.stream_paused = true
+		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_WM_WINDOW_FOCUS_IN:
+			_app_paused = false
+			AudioServer.set_bus_mute(0, muted)
+			if _music_player != null and is_instance_valid(_music_player):
+				_music_player.stream_paused = false
+			if minimap != null and is_instance_valid(minimap):
+				minimap.queue_redraw()
+
 func _anchor(c: Control, l: float, t: float, r: float, b: float, rect: Rect2) -> void:
 	c.anchor_left = l
 	c.anchor_top = t
@@ -125,56 +143,77 @@ func _button(key: String, side: float, rect: Rect2) -> void:
 	text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	buttons[key] = panel
 
-# أصوات قصيرة مولدة بالكود، دون ملفات
+func _load_audio_stream(base_name: String) -> AudioStream:
+	for ext in AUDIO_EXTS:
+		var path := "%s/%s.%s" % [SFX_DIR, base_name, ext]
+		if ResourceLoader.exists(path):
+			var res := ResourceLoader.load(path)
+			if res is AudioStream:
+				return res as AudioStream
+	return null
+
 func _sound(key: String, from: float, to: float, length: float) -> void:
-	var rate := 22050
-	var count := int(rate * length)
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var phase := 0.0
-	for i in count:
-		var k := float(i) / count
-		phase += TAU * lerpf(from, to, k) / rate
-		data.encode_s16(i * 2, int(sin(phase) * (1.0 - k) * 9000.0))
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.data = data
+	var stream := _load_audio_stream(key)
+	if stream == null:
+		# احتياط: توليد صوت قصير بالكود فقط عند غياب الملف الجاهز
+		var rate := 22050
+		var count := int(rate * length)
+		var data := PackedByteArray()
+		data.resize(count * 2)
+		var phase := 0.0
+		for i in count:
+			var k := float(i) / count
+			phase += TAU * lerpf(from, to, k) / rate
+			data.encode_s16(i * 2, int(sin(phase) * (1.0 - k) * 9000.0))
+		var wav := AudioStreamWAV.new()
+		wav.format = AudioStreamWAV.FORMAT_16_BITS
+		wav.mix_rate = rate
+		wav.data = data
+		stream = wav
+
 	var player := AudioStreamPlayer.new()
-	player.stream = wav
+	player.stream = stream
 	add_child(player)
 	players[key] = player
 
-# لحن هادئ يتكرر
 func _music() -> void:
-	var rate := 11025
-	var notes := [262.0, 330.0, 392.0, 440.0, 392.0, 330.0, 294.0, 330.0, 349.0, 440.0, 523.0, 440.0, 392.0, 330.0, 294.0, 247.0]
-	var step := int(rate * 0.3)
-	var data := PackedByteArray()
-	data.resize(notes.size() * step * 2)
-	for n in notes.size():
-		for i in step:
-			var t := float(i) / rate
-			var wave: float = sin(TAU * notes[n] * t) + 0.5 * sin(TAU * notes[n] / 2.0 * t)
-			var fade := minf(float(i) / 300.0, 1.0) * (1.0 - float(i) / step)
-			data.encode_s16((n * step + i) * 2, int(wave * fade * 2500.0))
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.data = data
-	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	wav.loop_end = notes.size() * step
-	var player := AudioStreamPlayer.new()
-	player.stream = wav
-	player.volume_db = -6.0
-	add_child(player)
-	player.play()
+	if _music_player != null and is_instance_valid(_music_player):
+		_music_player.queue_free()
+
+	var stream := _load_audio_stream("music")
+	if stream == null:
+		# احتياط: توليد لحن متكرر بالكود فقط عند غياب الملف الجاهز
+		var rate := 11025
+		var notes := [262.0, 330.0, 392.0, 440.0, 392.0, 330.0, 294.0, 330.0, 349.0, 440.0, 523.0, 440.0, 392.0, 330.0, 294.0, 247.0]
+		var step := int(rate * 0.3)
+		var data := PackedByteArray()
+		data.resize(notes.size() * step * 2)
+		for n in notes.size():
+			for i in step:
+				var t := float(i) / rate
+				var wave: float = sin(TAU * notes[n] * t) + 0.5 * sin(TAU * notes[n] / 2.0 * t)
+				var fade := minf(float(i) / 300.0, 1.0) * (1.0 - float(i) / step)
+				data.encode_s16((n * step + i) * 2, int(wave * fade * 2500.0))
+		var wav := AudioStreamWAV.new()
+		wav.format = AudioStreamWAV.FORMAT_16_BITS
+		wav.mix_rate = rate
+		wav.data = data
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_end = notes.size() * step
+		stream = wav
+
+	_music_player = AudioStreamPlayer.new()
+	_music_player.stream = stream
+	_music_player.volume_db = -6.0
+	add_child(_music_player)
+	_music_player.play()
 
 func _play_sound(key: String) -> void:
+	if _app_paused:
+		return
 	if players.has(key) and is_instance_valid(players[key]):
 		players[key].play()
 
-# تدافع قرب المركز
 func _clash() -> void:
 	if bodies.size() < 3:
 		return
@@ -226,8 +265,8 @@ func _draw_map() -> void:
 		if track == null:
 			continue
 		var line := PackedVector2Array()
-		for i in 49:
-			var p: Vector3 = track.point(body.lane, track.length * i / 48.0, 0.0)
+		for i in 33:
+			var p: Vector3 = track.point(body.lane, track.length * i / 32.0, 0.0)
 			line.append(half + Vector2(p.x, p.z) * k)
 		minimap.draw_polyline(line, Color(track.COLORS[body.lane], 0.5), 2.0)
 	for body in bodies:
@@ -264,6 +303,8 @@ func _shop(key: String) -> void:
 	if key == "SOUND":
 		muted = not muted
 		AudioServer.set_bus_mute(0, muted)
+		if _music_player != null and is_instance_valid(_music_player):
+			_music_player.stream_paused = muted
 		result.text = "SOUND OFF" if muted else "SOUND ON"
 	else:
 		if key == "SHOP":
@@ -306,6 +347,8 @@ func restart() -> void:
 		b.reset()
 
 func _input(event: InputEvent) -> void:
+	if _app_paused:
+		return
 	if not (event is InputEventScreenTouch and event.pressed):
 		return
 	for key in buttons:
@@ -326,7 +369,7 @@ func _input(event: InputEvent) -> void:
 		return
 
 func _process(delta: float) -> void:
-	if bodies.is_empty():
+	if _app_paused or bodies.is_empty():
 		return
 	delta = minf(delta, 0.05)
 	if started and not over:
@@ -367,7 +410,9 @@ func _process(delta: float) -> void:
 		buttons["BOOST"].modulate.a = 0.35 if bodies[0].cooldown > 0.0 else 1.0
 	_camera(delta)
 	_hud()
-	if minimap != null and is_instance_valid(minimap):
+	_map_accum += delta
+	if _map_accum >= 0.1 and minimap != null and is_instance_valid(minimap):
+		_map_accum = 0.0
 		minimap.queue_redraw()
 
 func _ranking() -> Array:
@@ -410,7 +455,6 @@ func _camera(_delta: float) -> void:
 		ahead = ahead.normalized()
 	else:
 		ahead = Vector3.FORWARD
-	# خلف اللاعب تماماً ومثبتة على اتجاه الطريق، فيبقى في وسط الشاشة
 	camera.position = b.position - ahead * 9.0 + Vector3(0, 5.0, 0)
 	camera.look_at(b.position + ahead * 7.0 + Vector3(0, 1.5, 0))
 	var shake: float = b.shook
