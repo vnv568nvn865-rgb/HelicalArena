@@ -11,6 +11,7 @@ var samples: Array[Vector3] = []
 var dist: Array[float] = []
 var length := 0.0
 var hazards: Array = []
+var coins: Array = []
 var time := 0.0
 
 func _ready() -> void:
@@ -31,6 +32,15 @@ func _ready() -> void:
 	mesh_node(plaza, Vector3(0, -1.05, 0))
 	box(Vector3(0.6, 12, 0.6), Vector3(0, 5, 0), Color.GOLD, true)
 	_build_forest()
+	_build_zones()
+	for c in coins:
+		var disc := CylinderMesh.new()
+		disc.top_radius = 0.45
+		disc.bottom_radius = 0.45
+		disc.height = 0.12
+		disc.material = material(Color(1.0, 0.8, 0.1), true)
+		c.node = mesh_node(disc, point(0, c.s, c.d) + Vector3(0, 0.9, 0))
+		c.node.rotation.x = PI / 2.0
 	var bodies: Array = []
 	for i in 3:
 		var b := Body.new()
@@ -69,15 +79,23 @@ func point(lane: int, s: float, d: float) -> Vector3:
 	return (p + side * d).rotated(Vector3.UP, lane * TAU / 3.0)
 
 func _make_hazard_list() -> void:
-	var kinds := ["boost", "log", "gift", "hole", "hammer"]
+	# العقبات تزداد تنوعاً كلما اقتربت من المركز
+	var pools := [["log", "boost", "gift"], ["mud", "hole", "gift", "log", "boulder"], ["hammer", "bridge", "boulder", "gift", "hole", "boost"]]
 	var s := 30.0
 	var k := 0
 	while s < length - 30.0:
-		hazards.append({"kind": kinds[k % 5], "s": s, "phase": k * 1.3, "d": ((k * 2 + k / 3) % 3 - 1) * GAP})
+		var pool: Array = pools[mini(int(3.0 * s / length), 2)]
+		var kind: String = pool[k % pool.size()]
+		var d := 0.0 if kind == "bridge" else ((k * 2 + k / 3) % 3 - 1) * GAP
+		hazards.append({"kind": kind, "s": s, "phase": k * 1.3, "d": d})
+		for c in 3:
+			coins.append({"s": s + 9.0 + c * 3.0, "d": ((k + 1) % 3 - 1) * GAP, "taken": false, "node": null})
 		s += 28.0
 		k += 1
 
 func offset_of(h: Dictionary) -> float:
+	if h.kind == "boulder":
+		return sin(time * 1.2 + h.phase) * GAP
 	if h.kind == "hammer":
 		return sin(time * 1.6 + h.phase) * GAP
 	return h.d
@@ -140,7 +158,19 @@ func _build_hazards(lane: int) -> void:
 		if h.kind == "hole":
 			continue
 		var node: MeshInstance3D
-		if h.kind == "gift":
+		if h.kind == "mud":
+			node = box(Vector3(2.3, 0.08, 4.0), Vector3.ZERO, Color(0.25, 0.13, 0.05))
+		elif h.kind == "bridge":
+			node = box(Vector3(7.0, 0.1, 0.7), Vector3.ZERO, Color(0.75, 0.5, 0.25), true)
+			for j in [-2.0, -1.0, 1.0, 2.0]:
+				var plank := box(Vector3(7.0, 0.1, 0.7), Vector3.ZERO, Color(0.75, 0.5, 0.25), true)
+				plank.reparent(node, false)
+				plank.position = Vector3(0, 0, j)
+		elif h.kind == "boulder":
+			var ball := _ball(0.85)
+			ball.material = material(Color(0.9, 0.3, 0.15), true)
+			node = mesh_node(ball, Vector3.ZERO)
+		elif h.kind == "gift":
 			node = box(Vector3(1.1, 1.1, 1.1), Vector3.ZERO, Color(1.0, 0.6, 0.0), true)
 		elif h.kind == "boost":
 			node = box(Vector3(2.0, 0.1, 2.5), Vector3.ZERO, Color.CYAN, true)
@@ -149,8 +179,16 @@ func _build_hazards(lane: int) -> void:
 			log_mesh.top_radius = 0.45
 			log_mesh.bottom_radius = 0.45
 			log_mesh.height = 1.8
-			log_mesh.material = material(Color(0.45, 0.25, 0.1))
+			log_mesh.material = material(Color(1.0, 0.85, 0.0), true)
 			node = mesh_node(log_mesh, Vector3.ZERO)
+			for j in [-0.55, 0.0, 0.55]:
+				var band := _low(0.48, 0.48, 0.22)
+				band.material = material(Color.BLACK)
+				var stripe := mesh_node(band, Vector3.ZERO)
+				stripe.reparent(node, false)
+				stripe.position = Vector3(0, j, 0)
+			# علامة تحذير على الأرض قبل الخشبة
+			box(Vector3(1.8, 0.06, 0.6), point(lane, h.s - 8.0, h.d) + Vector3(0, 0.1, 0), Color(1.0, 0.2, 0.1), true).look_at(point(lane, h.s, h.d))
 		else:
 			node = box(Vector3(1.3, 1.3, 1.3), Vector3.ZERO, Color(0.75, 0.2, 0.9), true)
 			var arm := box(Vector3(0.2, 3.0, 0.2), Vector3.ZERO, Color.GRAY)
@@ -167,7 +205,9 @@ func _move_hazard(h: Dictionary, lane: int) -> void:
 	var a := point(lane, h.s, d)
 	var ahead := point(lane, h.s + 1.0, d) - a
 	var y := 0.1
-	if h.kind == "gift":
+	if h.kind == "boulder":
+		y = 0.85
+	elif h.kind == "gift":
 		y = 0.9
 	elif h.kind == "log":
 		y = 0.5
@@ -184,7 +224,7 @@ func _process(delta: float) -> void:
 		if h.kind == "gift":
 			for lane in 3:
 				h.nodes[lane].rotate_y(delta * 2.0)
-		if h.kind == "log" or h.kind == "hammer":
+		if h.kind == "log" or h.kind == "hammer" or h.kind == "boulder":
 			for lane in 3:
 				_move_hazard(h, lane)
 
@@ -269,6 +309,14 @@ func _build_forest() -> void:
 			pines.append(t)
 		else:
 			oaks.append(t)
+	var snow: Array = pines.filter(func(t): return Vector2(t.origin.x, t.origin.z).length() < 48.0)
+	var cave := func(t): return absf(Vector2(t.origin.x, t.origin.z).length() - 70.0) <= 22.0
+	var stones: Array = (pines + oaks).filter(cave)
+	var outer := func(t): return Vector2(t.origin.x, t.origin.z).length() >= 92.0
+	pines = pines.filter(outer)
+	oaks = oaks.filter(outer)
+	_scatter(_low(0.0, 1.8, 4.5), snow, 2.0, Color(0.92, 0.96, 1.0))
+	_scatter(_low(0.1, 1.3, 4.0), stones, 1.8, Color(0.38, 0.3, 0.36))
 	var bark := Color(0.36, 0.22, 0.11)
 	_scatter(_low(0.25, 0.4, 2.4), pines, 1.2, bark)
 	_scatter(_low(0.0, 2.2, 3.0), pines, 3.2, Color(0.07, 0.3, 0.16))
@@ -280,6 +328,32 @@ func _build_forest() -> void:
 	_scatter(_ball(0.6), small, 0.3, Color(0.2, 0.5, 0.14))
 	_scatter(_ball(1.0), rocks, 0.3, Color(0.5, 0.5, 0.52))
 	_scatter(_ball(0.22), flowers, 0.25, Color(1.0, 0.75, 0.85))
+
+# أرض كل منطقة وأقواس الكهف
+func _build_zones() -> void:
+	for zone in [[92.0, Color(0.28, 0.2, 0.2), -1.49], [48.0, Color(0.9, 0.93, 0.98), -1.47]]:
+		var disc := _low(zone[0], zone[0], 0.02)
+		disc.radial_segments = 64
+		disc.material = material(zone[1])
+		if zone[0] > 60.0:
+			var ring := TorusMesh.new()
+			ring.inner_radius = 80.0
+			ring.outer_radius = 92.0
+			ring.material = disc.material
+			mesh_node(ring, Vector3(0, -1.48, 0)).scale.y = 0.02
+		else:
+			mesh_node(disc, Vector3(0, zone[2], 0))
+	for lane in 3:
+		var at := length * 0.55
+		while at < length * 0.7:
+			var p := point(lane, at, 0.0)
+			var dir := point(lane, at + 1.0, 0.0) - p
+			var yaw := atan2(-dir.x, -dir.z)
+			var roof := box(Vector3(10.4, 1.2, 1.6), p + Vector3(0, 7.8, 0), Color(0.3, 0.24, 0.3))
+			roof.rotation.y = yaw
+			for side in [-4.8, 4.8]:
+				box(Vector3(0.9, 9.0, 1.6), p + Vector3(side, 3.3, 0).rotated(Vector3.UP, yaw), Color(0.3, 0.24, 0.3)).rotation.y = yaw
+			at += 9.0
 
 # سماء متدرجة وغيوم وجبال بقمم ثلجية وصف أشجار بعيد
 func _build_sky() -> void:

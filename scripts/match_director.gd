@@ -14,6 +14,12 @@ var last_count := 0
 var players := {}
 var minimap: Control
 var root: Control
+var wallet := 0
+var owned: Array = []
+var item := -1
+var worn := -1
+var muted := false
+const SHOP := [["CAP", 10], ["CROWN", 30], ["PARTY HAT", 20]]
 var hud: Label
 var result: Label
 var layer: CanvasLayer
@@ -59,7 +65,20 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	_sound("spring", 300.0, 1100.0, 0.3)
 	_sound("slow", 700.0, 250.0, 0.4)
 	_music()
+	_button("SHOP", 0.5, Rect2(-310, -115, 200, 80))
+	_button("BUY", 0.5, Rect2(-100, -115, 200, 80))
+	_button("SOUND", 0.5, Rect2(110, -115, 200, 80))
+	_sound("coin", 900.0, 1400.0, 0.1)
+	var file := ConfigFile.new()
+	if file.load("user://save.cfg") == OK:
+		wallet = file.get_value("p", "wallet", 0)
+		owned = file.get_value("p", "owned", [])
+		worn = file.get_value("p", "worn", -1)
+		muted = file.get_value("p", "muted", false)
+	AudioServer.set_bus_mute(0, muted)
+	bodies[0].wear(worn)
 	restart()
+	_menu(true)
 	started = false
 	buttons["PLAY"].visible = true
 	result.text = "HELICAL ARENA"
@@ -190,7 +209,45 @@ func _label(font: int, parent: Node = null) -> Label:
 	(parent if parent else root).add_child(l)
 	return l
 
+func _menu(show: bool) -> void:
+	for key in ["SHOP", "BUY", "SOUND"]:
+		buttons[key].visible = show
+
+func _save() -> void:
+	var file := ConfigFile.new()
+	file.set_value("p", "wallet", wallet)
+	file.set_value("p", "owned", owned)
+	file.set_value("p", "worn", worn)
+	file.set_value("p", "muted", muted)
+	file.save("user://save.cfg")
+
+func _shop(key: String) -> void:
+	if key == "SOUND":
+		muted = not muted
+		AudioServer.set_bus_mute(0, muted)
+		result.text = "SOUND OFF" if muted else "SOUND ON"
+	else:
+		if key == "SHOP":
+			item = (item + 1) % SHOP.size()
+		if item < 0:
+			return
+		var mine: bool = item in owned
+		if key == "BUY" and not mine and wallet >= SHOP[item][1]:
+			wallet -= SHOP[item][1]
+			owned.append(item)
+			mine = true
+		if mine:
+			worn = item
+		bodies[0].wear(item)
+		result.text = "%s  %s" % [SHOP[item][0], "OWNED" if mine else str(SHOP[item][1])]
+	_save()
+
 func restart() -> void:
+	_menu(false)
+	bodies[0].wear(worn)
+	for c in bodies[0].track.coins:
+		c.taken = false
+		c.node.visible = true
 	time_left = ROUND
 	over = false
 	started = true
@@ -210,6 +267,8 @@ func _input(event: InputEvent) -> void:
 			continue
 		if key == "PLAY":
 			restart()
+		elif key in ["SHOP", "BUY", "SOUND"]:
+			_shop(key)
 		elif started and not over and wait <= 0.0:
 			if key == "JUMP":
 				bodies[0].jump()
@@ -245,6 +304,9 @@ func _process(delta: float) -> void:
 					if b != bodies[0]:
 						b.sfx = ""
 			_clash()
+			if bodies[0].got > 0:
+				wallet += bodies[0].got
+				bodies[0].got = 0
 			if bodies[0].sfx != "":
 				players[bodies[0].sfx].play()
 				bodies[0].sfx = ""
@@ -266,20 +328,29 @@ func _hud() -> void:
 	var parts: Array = []
 	for b in _ranking():
 		parts.append("%s %d%%" % [NAMES[b.lane], int(100.0 * b.s / b.track.length)])
-	hud.text = "v6   %d:%02d\n%s" % [t / 60, t % 60, "  >  ".join(parts)]
+	hud.text = "v7   %d:%02d   COINS %d\n%s" % [t / 60, t % 60, wallet, "  >  ".join(parts)]
 
 func _finish() -> void:
 	over = true
+	_menu(true)
+	_save()
 	_confetti(_ranking()[0].position)
 	var winner: int = _ranking()[0].lane
 	result.text = "YOU WIN!" if winner == 0 else "%s WINS" % NAMES[winner]
 	buttons["PLAY"].visible = true
 	buttons["PLAY"].get_child(0).text = "PLAY AGAIN"
 
-func _camera(delta: float) -> void:
+func _camera(_delta: float) -> void:
 	var b: Node3D = bodies[0]
-	var back := b.global_transform.basis.z
-	var goal := b.position + back * 9.0 + Vector3(0, 4.2, 0)
-	camera.position = camera.position.lerp(goal, 1.0 - exp(-7.0 * delta))
-	# النظر للأمام بميل خفيف حتى تظهر السماء والأفق
-	camera.look_at(b.position - back * 8.0 + Vector3(0, 2.0, 0))
+	var track = bodies[0].track
+	var at: float = minf(bodies[0].s, track.length - 1.0)
+	var offset: float = bodies[0].offset
+	var ahead: Vector3 = track.point(0, at + 1.0, offset) - track.point(0, at, offset)
+	ahead.y = 0.0
+	ahead = ahead.normalized()
+	# خلف اللاعب تماماً ومثبتة على اتجاه الطريق، فيبقى في وسط الشاشة
+	camera.position = b.position - ahead * 9.0 + Vector3(0, 5.0, 0)
+	camera.look_at(b.position + ahead * 7.0 + Vector3(0, 1.5, 0))
+	var shake: float = bodies[0].shook
+	camera.h_offset = randf_range(-0.2, 0.2) * shake
+	camera.v_offset = randf_range(-0.2, 0.2) * shake
