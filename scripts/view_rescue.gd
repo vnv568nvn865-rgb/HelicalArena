@@ -42,7 +42,10 @@ func _ready() -> void:
 
 	for lane in 3:
 		_build_road(lane)
+		_build_lane_arches(lane)
 		_build_hazards(lane)
+
+	_build_speed_gates()
 
 	var plaza := CylinderMesh.new()
 	plaza.top_radius = 13.0
@@ -50,9 +53,9 @@ func _ready() -> void:
 	plaza.height = 1.6
 	plaza.radial_segments = 24
 	plaza.rings = 1
-	plaza.material = material(Color(0.7, 0.66, 0.55))
+	plaza.material = material(Color(0.76, 0.72, 0.62))
 	mesh_node(plaza, Vector3(0, -1.05, 0))
-	box(Vector3(0.6, 12, 0.6), Vector3(0, 5, 0), Color.GOLD, true)
+	box(Vector3(0.7, 13, 0.7), Vector3(0, 5.5, 0), Color.GOLD, true)
 
 	_build_forest()
 	_build_zones()
@@ -130,13 +133,13 @@ func material(color: Color, glow := false) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.roughness = 0.7
+	mat.roughness = 0.65
 	mat.rim_enabled = not glow
-	mat.rim = 0.4
+	mat.rim = 0.45
 	if glow:
 		mat.emission_enabled = true
 		mat.emission = color
-		mat.emission_energy_multiplier = 0.5
+		mat.emission_energy_multiplier = 0.75
 	_mat_cache[key] = mat
 	return mat
 
@@ -240,6 +243,68 @@ func _build_road(lane: int) -> void:
 		mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mm_node)
 
+# أقواس مسار ملونة ثابتة لكل مسار لتمييز الانحناء والعمق
+func _build_lane_arches(lane: int) -> void:
+	var transforms: Array[Transform3D] = []
+	var s := 45.0
+	while s < length - 25.0:
+		if not _in_hole(s):
+			var p := point(lane, s, 0.0)
+			var ahead := point(lane, s + 1.0, 0.0) - p
+			var yaw := atan2(-ahead.x, -ahead.z)
+			var basis := Basis().rotated(Vector3.UP, yaw)
+			transforms.append(Transform3D(basis, p + Vector3(0, 5.2, 0)))
+		s += 95.0
+	if transforms.is_empty():
+		return
+
+	var arch_mesh := BoxMesh.new()
+	arch_mesh.size = Vector3(HALF * 2.2, 0.35, 0.55)
+	arch_mesh.material = material(COLORS[lane].lightened(0.25), true)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = arch_mesh
+	mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
+
+	var mm_node := MultiMeshInstance3D.new()
+	mm_node.multimesh = mm
+	mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mm_node)
+
+# بوابات سرعة متوهجة عند مناطق الاندفاع
+func _build_speed_gates() -> void:
+	var transforms: Array[Transform3D] = []
+	for h in hazards:
+		if h.kind != "boost":
+			continue
+		for lane in 3:
+			var p := point(lane, h.s, h.d)
+			var ahead := point(lane, h.s + 1.0, h.d) - p
+			var yaw := atan2(-ahead.x, -ahead.z)
+			var basis := Basis().rotated(Vector3.UP, yaw)
+			transforms.append(Transform3D(basis, p + Vector3(0, 2.3, 0)))
+	if transforms.is_empty():
+		return
+
+	var gate_mesh := BoxMesh.new()
+	gate_mesh.size = Vector3(2.8, 0.24, 0.4)
+	gate_mesh.material = material(Color(0.15, 0.95, 1.0), true)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = gate_mesh
+	mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
+
+	var mm_node := MultiMeshInstance3D.new()
+	mm_node.multimesh = mm
+	mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mm_node)
+
 func _build_coins_multimesh() -> void:
 	if coins.is_empty():
 		return
@@ -249,7 +314,7 @@ func _build_coins_multimesh() -> void:
 	disc.height = 0.12
 	disc.radial_segments = 12
 	disc.rings = 1
-	disc.material = material(Color(1.0, 0.8, 0.1), true)
+	disc.material = material(Color(1.0, 0.82, 0.12), true)
 
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -296,12 +361,12 @@ func _build_hazards(lane: int) -> void:
 				plank.position = Vector3(0, 0, j)
 		elif h.kind == "boulder":
 			var ball := _ball(0.85)
-			ball.material = material(Color(0.9, 0.3, 0.15), true)
+			ball.material = material(Color(0.95, 0.32, 0.15), true)
 			node = mesh_node(ball, Vector3.ZERO)
 		elif h.kind == "gift":
-			node = box(Vector3(1.1, 1.1, 1.1), Vector3.ZERO, Color(1.0, 0.6, 0.0), true)
+			node = box(Vector3(1.1, 1.1, 1.1), Vector3.ZERO, Color(1.0, 0.62, 0.05), true)
 		elif h.kind == "boost":
-			node = box(Vector3(2.0, 0.1, 2.5), Vector3.ZERO, Color.CYAN, true)
+			node = box(Vector3(2.2, 0.12, 2.8), Vector3.ZERO, Color.CYAN, true)
 		elif h.kind == "log":
 			var log_mesh := CylinderMesh.new()
 			log_mesh.top_radius = 0.45
@@ -318,7 +383,7 @@ func _build_hazards(lane: int) -> void:
 				stripe.reparent(node, false)
 				stripe.position = Vector3(0, j, 0)
 		else:
-			node = box(Vector3(1.3, 1.3, 1.3), Vector3.ZERO, Color(0.75, 0.2, 0.9), true)
+			node = box(Vector3(1.3, 1.3, 1.3), Vector3.ZERO, Color(0.8, 0.25, 0.95), true)
 			var arm := box(Vector3(0.2, 3.0, 0.2), Vector3.ZERO, Color.GRAY)
 			arm.reparent(node, false)
 			arm.position = Vector3(0, 2.0, 0)
@@ -552,25 +617,4 @@ void sky() {
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.6, 0.72, 1.0)
-	env.ambient_light_energy = 0.55
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.15
-	env.glow_enabled = false
-	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.15
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.65, 0.78, 0.9)
-	env.fog_density = 0.0035
-	env.fog_sky_affect = 0.0
-	var world := WorldEnvironment.new()
-	world.environment = env
-	add_child(world)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-38, 30, 0)
-	sun.light_color = Color(1.0, 0.9, 0.7)
-	sun.light_energy = 1.3
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 55.0
-	add_child(sun)
+	env.ambient_light_color = Color(0.68, 0.8, 1.0)
