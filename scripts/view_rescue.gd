@@ -2,8 +2,7 @@ extends Node
 
 var _cam: Camera3D = null
 var _director: Node = null
-var _cam_mode: int = 0 # 0: متابعة مائلة, 1: علوية واسعة, 2: قريبة من الجسم
-var _body_base_scales: Array[Vector3] = []
+var _cam_mode: int = 0 # 0: مائلة ثابتة, 1: علوية واسعة, 2: قريبة ثابتة
 var _body_materials: Array[StandardMaterial3D] = []
 
 func _ready() -> void:
@@ -32,7 +31,7 @@ func _ensure_view_setup() -> void:
 	if _find_first_light(root) == null:
 		var light := DirectionalLight3D.new()
 		light.name = "RescueSun"
-		light.rotation_degrees = Vector3(-45.0, 35.0, 0.0)
+		light.rotation_degrees = Vector3(-52.0, 32.0, 0.0)
 		light.light_energy = 1.5
 		root.add_child(light)
 
@@ -44,10 +43,12 @@ func _ensure_view_setup() -> void:
 	_cam.current = true
 
 	_hide_fullscreen_white_rects(root)
+	_separate_overlapping_bodies(root)
 	_apply_debug_materials(root)
 	_create_center_goal(root)
 	_create_arena_rings(root)
 	_create_cam_button(root)
+	_apply_camera_preset(true, 1.0)
 
 func _process(delta: float) -> void:
 	var root := get_parent()
@@ -58,44 +59,63 @@ func _process(delta: float) -> void:
 	if _director != null and _director.get("active_body_index") != null:
 		active_idx = int(_director.get("active_body_index"))
 
-	_update_active_body_feedback(root, active_idx, delta)
+	_update_active_body_feedback(active_idx)
+	_apply_camera_preset(false, delta)
 
+func _apply_camera_preset(instant: bool, delta: float) -> void:
 	if _cam == null:
 		return
 
-	var target := root.get_node_or_null("Body_%d" % active_idx) as Node3D
-	if target == null:
-		target = _find_first_body(root)
-	if target == null:
+	var desired_pos := Vector3(0.0, 26.0, 22.0)
+	var look_target := Vector3(0.0, 0.5, 0.0)
+
+	if _cam_mode == 1:
+		desired_pos = Vector3(0.0, 38.0, 0.01)
+		look_target = Vector3(0.0, 0.0, 0.0)
+	elif _cam_mode == 2:
+		desired_pos = Vector3(0.0, 17.5, 16.0)
+		look_target = Vector3(0.0, 0.6, 0.0)
+
+	if instant:
+		_cam.global_position = desired_pos
+	else:
+		_cam.global_position = _cam.global_position.lerp(desired_pos, min(1.0, delta * 6.0))
+
+	_cam.look_at(look_target, Vector3.UP)
+
+func _separate_overlapping_bodies(root: Node) -> void:
+	var bodies: Array[Node3D] = []
+	for i in range(3):
+		var b := root.get_node_or_null("Body_%d" % i) as Node3D
+		if b != null:
+			b.scale = Vector3.ONE
+			bodies.append(b)
+
+	if bodies.size() < 2:
 		return
 
-	var offset := Vector3(0.0, 13.0, 18.0)
-	if _cam_mode == 1:
-		offset = Vector3(0.0, 28.0, 8.0)
-	elif _cam_mode == 2:
-		offset = Vector3(0.0, 8.0, 11.0)
+	var too_close := false
+	for i in range(bodies.size()):
+		for j in range(i + 1, bodies.size()):
+			var d := bodies[i].global_position.distance_to(bodies[j].global_position)
+			if d < 5.0:
+				too_close = true
+				break
 
-	var desired_pos := target.global_position + offset
-	desired_pos.x = clampf(desired_pos.x, -30.0, 30.0)
-	desired_pos.z = clampf(desired_pos.z, -30.0, 36.0)
+	if too_close:
+		var radius := 11.5
+		for i in range(bodies.size()):
+			var angle := (TAU / float(bodies.size())) * float(i) - PI * 0.5
+			bodies[i].global_position = Vector3(cos(angle) * radius, 1.5, sin(angle) * radius)
 
-	_cam.global_position = _cam.global_position.lerp(desired_pos, min(1.0, delta * 5.0))
-	_cam.look_at(target.global_position.lerp(Vector3.ZERO, 0.25), Vector3.UP)
-
-func _update_active_body_feedback(root: Node, active_idx: int, delta: float) -> void:
+func _update_active_body_feedback(active_idx: int) -> void:
 	for i in range(_body_materials.size()):
-		var body := root.get_node_or_null("Body_%d" % i) as Node3D
-		if body == null:
+		var mat := _body_materials[i]
+		if mat == null:
 			continue
 		var is_active := (i == active_idx)
-		var base_scale := _body_base_scales[i] if i < _body_base_scales.size() else Vector3.ONE
-		var target_scale := base_scale * (1.22 if is_active else 0.94)
-		body.scale = body.scale.lerp(target_scale, min(1.0, delta * 9.0))
-
-		var mat := _body_materials[i]
-		if mat != null:
-			mat.emission_enabled = is_active
-			mat.emission_energy_multiplier = 1.35 if is_active else 0.0
+		mat.emission_enabled = is_active
+		mat.emission_energy_multiplier = 1.45 if is_active else 0.0
 
 func _create_center_goal(root: Node) -> void:
 	if root.get_node_or_null("CenterGoal") != null:
@@ -140,24 +160,36 @@ func _create_arena_rings(root: Node) -> void:
 	root.add_child(holder)
 
 func _create_cam_button(root: Node) -> void:
-	if root.get_node_or_null("CamViewLayer") != null:
-		return
+	var old := root.get_node_or_null("CamViewLayer")
+	if old != null:
+		old.queue_free()
+
 	var layer := CanvasLayer.new()
 	layer.name = "CamViewLayer"
-	layer.layer = 11
+	layer.layer = 15
+
+	var holder := Control.new()
+	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(holder)
 
 	var btn := Button.new()
 	btn.text = "CAM VIEW"
-	btn.position = Vector2(190, 168)
-	btn.size = Vector2(150, 56)
+	btn.anchor_left = 0.0
+	btn.anchor_top = 0.0
+	btn.offset_left = 192.0
+	btn.offset_top = 168.0
+	btn.offset_right = 342.0
+	btn.offset_bottom = 224.0
+	btn.focus_mode = Control.FOCUS_NONE
 	btn.pressed.connect(func():
 		_cam_mode = (_cam_mode + 1) % 3
+		_apply_camera_preset(true, 1.0)
 	)
-	layer.add_child(btn)
+	holder.add_child(btn)
 	root.add_child(layer)
 
 func _apply_debug_materials(root: Node) -> void:
-	_body_base_scales.clear()
 	_body_materials.clear()
 
 	var floor_node := root.get_node_or_null("Floor/MeshInstance3D") as MeshInstance3D
@@ -172,9 +204,6 @@ func _apply_debug_materials(root: Node) -> void:
 		Color(0.98, 0.78, 0.18, 1.0), # Body_2 أصفر
 	]
 	for i in range(colors.size()):
-		var body_node := root.get_node_or_null("Body_%d" % i) as Node3D
-		_body_base_scales.append(body_node.scale if body_node != null else Vector3.ONE)
-
 		var body_mesh := root.get_node_or_null("Body_%d/MeshInstance3D" % i) as MeshInstance3D
 		var bmat := StandardMaterial3D.new()
 		bmat.albedo_color = colors[i]
@@ -206,15 +235,6 @@ func _find_first_camera(node: Node) -> Camera3D:
 		return node as Camera3D
 	for child in node.get_children():
 		var found := _find_first_camera(child)
-		if found != null:
-			return found
-	return null
-
-func _find_first_body(node: Node) -> CharacterBody3D:
-	if node is CharacterBody3D:
-		return node as CharacterBody3D
-	for child in node.get_children():
-		var found := _find_first_body(child)
 		if found != null:
 			return found
 	return null
