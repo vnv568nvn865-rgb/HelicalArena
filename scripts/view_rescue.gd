@@ -35,16 +35,18 @@ func _ready() -> void:
 	var ground := box(Vector3(800, 1, 800), Vector3(0, -2, 0), Color.WHITE)
 	(ground.mesh as BoxMesh).material = _textured_asset(
 		"ground",
-		Color(0.1, 0.26, 0.08),
-		Color(0.3, 0.5, 0.15),
+		Color(0.18, 0.36, 0.14),
+		Color(0.38, 0.58, 0.22),
 		0.03
 	)
 
 	for lane in 3:
 		_build_road(lane)
+		_build_lane_guides(lane)
 		_build_lane_arches(lane)
 		_build_hazards(lane)
 
+	_build_hazard_beacons()
 	_build_speed_gates()
 
 	var plaza := CylinderMesh.new()
@@ -53,9 +55,9 @@ func _ready() -> void:
 	plaza.height = 1.6
 	plaza.radial_segments = 24
 	plaza.rings = 1
-	plaza.material = material(Color(0.76, 0.72, 0.62))
+	plaza.material = material(Color(0.84, 0.8, 0.72))
 	mesh_node(plaza, Vector3(0, -1.05, 0))
-	box(Vector3(0.7, 13, 0.7), Vector3(0, 5.5, 0), Color.GOLD, true)
+	box(Vector3(0.75, 13, 0.75), Vector3(0, 5.5, 0), Color.GOLD, true)
 
 	_build_forest()
 	_build_zones()
@@ -79,7 +81,6 @@ func _ready() -> void:
 	add_child(director)
 	director.setup(bodies, camera, COLORS)
 
-# مسار حلزوني واحد يُدوَّر 120 درجة لكل لاعب، فالأطوال متساوية
 func _make_path() -> void:
 	samples.clear()
 	dist.clear()
@@ -133,13 +134,12 @@ func material(color: Color, glow := false) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.roughness = 0.65
-	mat.rim_enabled = not glow
-	mat.rim = 0.45
+	mat.roughness = 0.55
+	mat.rim_enabled = false
 	if glow:
 		mat.emission_enabled = true
 		mat.emission = color
-		mat.emission_energy_multiplier = 0.75
+		mat.emission_energy_multiplier = 0.95
 	_mat_cache[key] = mat
 	return mat
 
@@ -184,12 +184,11 @@ func _load_road_mesh(lane: int) -> Mesh:
 	return null
 
 func _build_road(lane: int) -> void:
-	var dirt: Color = Color(0.45, 0.32, 0.2).lerp(COLORS[lane], 0.15)
-	var road_mat := _textured_asset("road_%d" % lane, dirt.darkened(0.3), dirt.lightened(0.15), 0.12)
+	var dirt: Color = Color(0.62, 0.5, 0.36).lerp(COLORS[lane], 0.18)
+	var road_mat := _textured_asset("road_%d" % lane, dirt.darkened(0.15), dirt.lightened(0.28), 0.12)
 
 	var road_mesh := _load_road_mesh(lane)
 	if road_mesh == null:
-		# احتياط: بناء شبكة الطريق برمجياً عند غياب الملف الجاهز
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var s := 0.0
@@ -216,21 +215,21 @@ func _build_road(lane: int) -> void:
 				stones.append(Transform3D(turn, point(lane, at, side)))
 		at += 3.9
 	if not stones.is_empty():
-		_scatter(_ball(0.35), stones, 0.1, Color(0.62, 0.62, 0.6).lerp(COLORS[lane], 0.3))
+		_scatter(_ball(0.35), stones, 0.1, Color(0.75, 0.75, 0.72).lerp(COLORS[lane], 0.35))
 
 	var dash_transforms: Array[Transform3D] = []
 	var m := 2.0
 	while m < length - 2.0:
 		if not _in_hole(m):
 			for d in [-GAP / 2.0, GAP / 2.0]:
-				var p := point(lane, m, d) + Vector3(0, 0.05, 0)
+				var p := point(lane, m, d) + Vector3(0, 0.08, 0)
 				var dir := point(lane, m + 1.0, d) - point(lane, m, d)
 				var basis := Basis().rotated(Vector3.UP, atan2(-dir.x, -dir.z))
 				dash_transforms.append(Transform3D(basis, p))
-		m += 10.0
+		m += 8.0
 	if not dash_transforms.is_empty():
 		var dash_mesh := BoxMesh.new()
-		dash_mesh.size = Vector3(0.15, 0.05, 1.8)
+		dash_mesh.size = Vector3(0.22, 0.08, 2.2)
 		dash_mesh.material = material(Color.WHITE, true)
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -243,7 +242,36 @@ func _build_road(lane: int) -> void:
 		mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mm_node)
 
-# أقواس مسار ملونة ثابتة لكل مسار لتمييز الانحناء والعمق
+func _build_lane_guides(lane: int) -> void:
+	var transforms: Array[Transform3D] = []
+	var s := 6.0
+	while s < length - 4.0:
+		if not _in_hole(s):
+			for side in [-HALF + 0.15, HALF - 0.15]:
+				var p := point(lane, s, side) + Vector3(0, 0.14, 0)
+				var ahead := point(lane, s + 1.0, side) - p
+				var basis := Basis().rotated(Vector3.UP, atan2(-ahead.x, -ahead.z))
+				transforms.append(Transform3D(basis, p))
+		s += 14.0
+	if transforms.is_empty():
+		return
+
+	var guide_mesh := BoxMesh.new()
+	guide_mesh.size = Vector3(0.28, 0.16, 3.2)
+	guide_mesh.material = material(COLORS[lane].lightened(0.35), true)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = guide_mesh
+	mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
+
+	var mm_node := MultiMeshInstance3D.new()
+	mm_node.multimesh = mm
+	mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mm_node)
+
 func _build_lane_arches(lane: int) -> void:
 	var transforms: Array[Transform3D] = []
 	var s := 45.0
@@ -254,13 +282,13 @@ func _build_lane_arches(lane: int) -> void:
 			var yaw := atan2(-ahead.x, -ahead.z)
 			var basis := Basis().rotated(Vector3.UP, yaw)
 			transforms.append(Transform3D(basis, p + Vector3(0, 5.2, 0)))
-		s += 95.0
+		s += 85.0
 	if transforms.is_empty():
 		return
 
 	var arch_mesh := BoxMesh.new()
-	arch_mesh.size = Vector3(HALF * 2.2, 0.35, 0.55)
-	arch_mesh.material = material(COLORS[lane].lightened(0.25), true)
+	arch_mesh.size = Vector3(HALF * 2.25, 0.42, 0.65)
+	arch_mesh.material = material(COLORS[lane].lightened(0.3), true)
 
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -274,7 +302,36 @@ func _build_lane_arches(lane: int) -> void:
 	mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mm_node)
 
-# بوابات سرعة متوهجة عند مناطق الاندفاع
+func _build_hazard_beacons() -> void:
+	var transforms: Array[Transform3D] = []
+	for h in hazards:
+		if h.kind != "hole" and h.kind != "bridge":
+			continue
+		for lane in 3:
+			var warn_s := maxf(h.s - 9.0, 0.0)
+			var p := point(lane, warn_s, 0.0)
+			var ahead := point(lane, warn_s + 1.0, 0.0) - p
+			var basis := Basis().rotated(Vector3.UP, atan2(-ahead.x, -ahead.z))
+			transforms.append(Transform3D(basis, p + Vector3(0, 0.35, 0)))
+	if transforms.is_empty():
+		return
+
+	var beacon_mesh := BoxMesh.new()
+	beacon_mesh.size = Vector3(HALF * 1.9, 0.16, 0.65)
+	beacon_mesh.material = material(Color(1.0, 0.35, 0.1), true)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = beacon_mesh
+	mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
+
+	var mm_node := MultiMeshInstance3D.new()
+	mm_node.multimesh = mm
+	mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mm_node)
+
 func _build_speed_gates() -> void:
 	var transforms: Array[Transform3D] = []
 	for h in hazards:
@@ -290,8 +347,8 @@ func _build_speed_gates() -> void:
 		return
 
 	var gate_mesh := BoxMesh.new()
-	gate_mesh.size = Vector3(2.8, 0.24, 0.4)
-	gate_mesh.material = material(Color(0.15, 0.95, 1.0), true)
+	gate_mesh.size = Vector3(2.9, 0.28, 0.45)
+	gate_mesh.material = material(Color(0.2, 0.98, 1.0), true)
 
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -309,12 +366,12 @@ func _build_coins_multimesh() -> void:
 	if coins.is_empty():
 		return
 	var disc := CylinderMesh.new()
-	disc.top_radius = 0.45
-	disc.bottom_radius = 0.45
-	disc.height = 0.12
+	disc.top_radius = 0.48
+	disc.bottom_radius = 0.48
+	disc.height = 0.14
 	disc.radial_segments = 12
 	disc.rings = 1
-	disc.material = material(Color(1.0, 0.82, 0.12), true)
+	disc.material = material(Color(1.0, 0.85, 0.15), true)
 
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -322,7 +379,7 @@ func _build_coins_multimesh() -> void:
 	mm.instance_count = coins.size()
 	for i in coins.size():
 		var c: Dictionary = coins[i]
-		var pos := point(0, c.s, c.d) + Vector3(0, 0.9, 0)
+		var pos := point(0, c.s, c.d) + Vector3(0, 0.95, 0)
 		mm.set_instance_transform(i, Transform3D(_coin_rot, pos))
 
 	_coin_mm = MultiMeshInstance3D.new()
@@ -343,7 +400,7 @@ func reset_coins() -> void:
 	var mm := _coin_mm.multimesh
 	for i in mini(coins.size(), mm.instance_count):
 		var c: Dictionary = coins[i]
-		var pos := point(0, c.s, c.d) + Vector3(0, 0.9, 0)
+		var pos := point(0, c.s, c.d) + Vector3(0, 0.95, 0)
 		mm.set_instance_transform(i, Transform3D(_coin_rot, pos))
 
 func _build_hazards(lane: int) -> void:
@@ -352,21 +409,21 @@ func _build_hazards(lane: int) -> void:
 			continue
 		var node: MeshInstance3D
 		if h.kind == "mud":
-			node = box(Vector3(2.3, 0.08, 4.0), Vector3.ZERO, Color(0.25, 0.13, 0.05))
+			node = box(Vector3(2.3, 0.08, 4.0), Vector3.ZERO, Color(0.32, 0.18, 0.08))
 		elif h.kind == "bridge":
-			node = box(Vector3(7.0, 0.1, 0.7), Vector3.ZERO, Color(0.75, 0.5, 0.25), true)
+			node = box(Vector3(7.0, 0.12, 0.7), Vector3.ZERO, Color(0.85, 0.58, 0.3), true)
 			for j in [-2.0, -1.0, 1.0, 2.0]:
-				var plank := box(Vector3(7.0, 0.1, 0.7), Vector3.ZERO, Color(0.75, 0.5, 0.25), true)
+				var plank := box(Vector3(7.0, 0.12, 0.7), Vector3.ZERO, Color(0.85, 0.58, 0.3), true)
 				plank.reparent(node, false)
 				plank.position = Vector3(0, 0, j)
 		elif h.kind == "boulder":
 			var ball := _ball(0.85)
-			ball.material = material(Color(0.95, 0.32, 0.15), true)
+			ball.material = material(Color(1.0, 0.36, 0.18), true)
 			node = mesh_node(ball, Vector3.ZERO)
 		elif h.kind == "gift":
-			node = box(Vector3(1.1, 1.1, 1.1), Vector3.ZERO, Color(1.0, 0.62, 0.05), true)
+			node = box(Vector3(1.15, 1.15, 1.15), Vector3.ZERO, Color(1.0, 0.65, 0.08), true)
 		elif h.kind == "boost":
-			node = box(Vector3(2.2, 0.12, 2.8), Vector3.ZERO, Color.CYAN, true)
+			node = box(Vector3(2.3, 0.14, 2.9), Vector3.ZERO, Color.CYAN, true)
 		elif h.kind == "log":
 			var log_mesh := CylinderMesh.new()
 			log_mesh.top_radius = 0.45
@@ -374,7 +431,7 @@ func _build_hazards(lane: int) -> void:
 			log_mesh.height = 1.8
 			log_mesh.radial_segments = 10
 			log_mesh.rings = 1
-			log_mesh.material = material(Color(1.0, 0.85, 0.0), true)
+			log_mesh.material = material(Color(1.0, 0.88, 0.05), true)
 			node = mesh_node(log_mesh, Vector3.ZERO)
 			for j in [-0.55, 0.0, 0.55]:
 				var band := _low(0.48, 0.48, 0.22)
@@ -383,8 +440,8 @@ func _build_hazards(lane: int) -> void:
 				stripe.reparent(node, false)
 				stripe.position = Vector3(0, j, 0)
 		else:
-			node = box(Vector3(1.3, 1.3, 1.3), Vector3.ZERO, Color(0.8, 0.25, 0.95), true)
-			var arm := box(Vector3(0.2, 3.0, 0.2), Vector3.ZERO, Color.GRAY)
+			node = box(Vector3(1.3, 1.3, 1.3), Vector3.ZERO, Color(0.85, 0.32, 1.0), true)
+			var arm := box(Vector3(0.22, 3.0, 0.22), Vector3.ZERO, Color.LIGHT_GRAY)
 			arm.reparent(node, false)
 			arm.position = Vector3(0, 2.0, 0)
 		if not h.has("nodes"):
@@ -480,7 +537,7 @@ func _build_forest() -> void:
 	if not pillar_transforms.is_empty():
 		var p_mesh := BoxMesh.new()
 		p_mesh.size = Vector3.ONE
-		p_mesh.material = material(Color(0.4, 0.3, 0.2))
+		p_mesh.material = material(Color(0.52, 0.4, 0.28))
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = p_mesh
@@ -502,7 +559,7 @@ varying vec3 wp;
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	float w = sin(wp.x * 0.8 + TIME * 2.0) * sin(wp.z * 0.7 - TIME * 1.5);
-	ALBEDO = mix(vec3(0.01, 0.14, 0.3), vec3(0.35, 0.7, 0.85), smoothstep(0.55, 1.0, w));
+	ALBEDO = mix(vec3(0.05, 0.28, 0.48), vec3(0.45, 0.82, 0.95), smoothstep(0.55, 1.0, w));
 	ROUGHNESS = 0.15;
 }""")
 	var water := mesh_node(river, Vector3(0, -1.45, 0))
@@ -510,8 +567,8 @@ void fragment() {
 
 func _build_zones() -> void:
 	var zone_defs := [
-		["zone_cave", 92.0, Color(0.28, 0.2, 0.2), -1.49],
-		["zone_snow", 48.0, Color(0.9, 0.93, 0.98), -1.47]
+		["zone_cave", 92.0, Color(0.42, 0.34, 0.32), -1.49],
+		["zone_snow", 48.0, Color(0.95, 0.97, 1.0), -1.47]
 	]
 	for zone in zone_defs:
 		var tex_key: String = zone[0]
@@ -520,7 +577,7 @@ func _build_zones() -> void:
 		var y_pos: float = zone[3]
 		var disc := _low(radius, radius, 0.02)
 		disc.radial_segments = 32
-		disc.material = _textured_asset(tex_key, tint.darkened(0.15), tint.lightened(0.08), 0.05)
+		disc.material = _textured_asset(tex_key, tint.darkened(0.08), tint.lightened(0.12), 0.05)
 		if radius > 60.0:
 			var ring := TorusMesh.new()
 			ring.inner_radius = 80.0
@@ -538,10 +595,10 @@ func _build_zones() -> void:
 			var p := point(lane, at, 0.0)
 			var dir := point(lane, at + 1.0, 0.0) - p
 			var yaw := atan2(-dir.x, -dir.z)
-			var roof := box(Vector3(10.4, 1.2, 1.6), p + Vector3(0, 7.8, 0), Color(0.3, 0.24, 0.3))
+			var roof := box(Vector3(10.4, 1.2, 1.6), p + Vector3(0, 7.8, 0), Color(0.45, 0.38, 0.45))
 			roof.rotation.y = yaw
 			for side in [-4.8, 4.8]:
-				box(Vector3(0.9, 9.0, 1.6), p + Vector3(side, 3.3, 0).rotated(Vector3.UP, yaw), Color(0.3, 0.24, 0.3)).rotation.y = yaw
+				box(Vector3(0.9, 9.0, 1.6), p + Vector3(side, 3.3, 0).rotated(Vector3.UP, yaw), Color(0.45, 0.38, 0.45)).rotation.y = yaw
 			at += 9.0
 
 func _shader(code: String) -> ShaderMaterial:
@@ -560,7 +617,7 @@ func _textured_asset(tex_name: String, from: Color, to: Color, scale_by: float) 
 	mat.uv1_triplanar = true
 	mat.uv1_world_triplanar = true
 	mat.uv1_scale = Vector3.ONE * scale_by
-	mat.roughness = 1.0
+	mat.roughness = 0.92
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var tex_res := _load_first_resource(tex_name, ["webp", "png", "jpg", "jpeg", "tres", "res"])
@@ -571,50 +628,4 @@ func _textured_asset(tex_name: String, from: Color, to: Color, scale_by: float) 
 
 	if _shared_noise == null:
 		_shared_noise = FastNoiseLite.new()
-		_shared_noise.frequency = 0.03
-	var ramp := Gradient.new()
-	ramp.set_color(0, from)
-	ramp.set_color(1, to)
-	var texture := NoiseTexture2D.new()
-	texture.width = 96
-	texture.height = 96
-	texture.seamless = true
-	texture.noise = _shared_noise
-	texture.color_ramp = ramp
-	mat.albedo_texture = texture
-	_mat_cache[key] = mat
-	return mat
-
-func _build_sky() -> void:
-	var sky_mat := _shader("""shader_type sky;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-float fbm(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1) * 0.3 + noise(p * 4.3) * 0.15; }
-void sky() {
-	float y = EYEDIR.y;
-	vec3 col = mix(vec3(0.62, 0.78, 0.9), vec3(0.06, 0.22, 0.6), clamp(y * 2.0, 0.0, 1.0));
-	float sun = max(dot(EYEDIR, normalize(vec3(-0.45, 0.4, -0.8))), 0.0);
-	col += vec3(1.0, 0.75, 0.4) * (pow(sun, 600.0) * 3.0 + pow(sun, 12.0) * 0.25);
-	if (y > 0.0) {
-		float cloud = smoothstep(0.5, 0.8, fbm(EYEDIR.xz / (y + 0.15) * 1.6 + TIME * 0.01));
-		col = mix(col, vec3(1.0, 0.97, 0.94), cloud * smoothstep(0.02, 0.2, y));
-	}
-	vec2 around = normalize(EYEDIR.xz + vec2(0.0001));
-	float far = 0.04 + 0.22 * fbm(around * 3.0 + 7.0);
-	if (y < far) col = (y > far - 0.04 && far > 0.16) ? vec3(0.85, 0.89, 0.95) : vec3(0.18, 0.28, 0.45);
-	float near = 0.01 + 0.09 * fbm(around * 6.0);
-	if (y < near) col = vec3(0.03, 0.12, 0.08);
-	COLOR = col;
-}""")
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.68, 0.8, 1.0)
+		_shared_noise
