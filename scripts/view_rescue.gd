@@ -5,7 +5,6 @@ const GAP := 2.6
 const N := 1100
 const USE_MSAA_2X := false
 const ASSETS_DIR := "res://assets"
-#const Nature := preload("res://scripts/nature_data.gd")
 const Body := preload("res://scripts/body_controller.gd")
 const Director := preload("res://scripts/match_director.gd")
 const COLORS := [Color(0.95, 0.2, 0.2), Color(0.2, 0.5, 1.0), Color(1.0, 0.85, 0.1)]
@@ -166,7 +165,7 @@ func _in_hole(s: float) -> bool:
 			return true
 	return false
 
-func _load_first_resource(base_name: String, exts: PackedStringArray) -> Resource:
+func _load_first_resource(base_name: String, exts: Array) -> Resource:
 	for ext in exts:
 		var path := "%s/%s.%s" % [ASSETS_DIR, base_name, ext]
 		if ResourceLoader.exists(path):
@@ -176,7 +175,7 @@ func _load_first_resource(base_name: String, exts: PackedStringArray) -> Resourc
 	return null
 
 func _load_road_mesh(lane: int) -> Mesh:
-	var res := _load_first_resource("road_lane_%d" % lane, PackedStringArray(["mesh", "tres", "res"]))
+	var res := _load_first_resource("road_lane_%d" % lane, ["mesh", "tres", "res"])
 	if res is Mesh:
 		return res as Mesh
 	return null
@@ -265,6 +264,13 @@ func _build_coins_multimesh() -> void:
 	_coin_mm.multimesh = mm
 	_coin_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_coin_mm)
+
+func collect_coin(index: int) -> void:
+	if _coin_mm == null or not is_instance_valid(_coin_mm) or _coin_mm.multimesh == null:
+		return
+	var mm := _coin_mm.multimesh
+	if index >= 0 and index < mm.instance_count:
+		mm.set_instance_transform(index, Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0, -999, 0)))
 
 func reset_coins() -> void:
 	if _coin_mm == null or not is_instance_valid(_coin_mm) or _coin_mm.multimesh == null:
@@ -492,13 +498,12 @@ func _textured_asset(tex_name: String, from: Color, to: Color, scale_by: float) 
 	mat.roughness = 1.0
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	var tex_res := _load_first_resource(tex_name, PackedStringArray(["webp", "png", "jpg", "jpeg", "tres", "res"]))
+	var tex_res := _load_first_resource(tex_name, ["webp", "png", "jpg", "jpeg", "tres", "res"])
 	if tex_res is Texture2D:
 		mat.albedo_texture = tex_res as Texture2D
 		_mat_cache[key] = mat
 		return mat
 
-	# احتياط: توليد NoiseTexture2D على المعالج فقط إذا لم تتوفر صورة جاهزة
 	if _shared_noise == null:
 		_shared_noise = FastNoiseLite.new()
 		_shared_noise.frequency = 0.03
@@ -569,4 +574,3 @@ void sky() {
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 55.0
 	add_child(sun)
-
