@@ -99,7 +99,8 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	restart()
 	_menu(true)
 	started = false
-	buttons["PLAY"].visible = true
+	if buttons.has("PLAY") and is_instance_valid(buttons["PLAY"]):
+		buttons["PLAY"].visible = true
 	result.text = "HELICAL ARENA"
 
 func _anchor(c: Control, l: float, t: float, r: float, b: float, rect: Rect2) -> void:
@@ -248,7 +249,7 @@ func _label(font: int, parent: Node = null) -> Label:
 
 func _menu(show: bool) -> void:
 	for key in ["SHOP", "BUY", "SOUND"]:
-		if buttons.has(key):
+		if buttons.has(key) and is_instance_valid(buttons[key]):
 			buttons[key].visible = show
 
 func _save() -> void:
@@ -286,16 +287,20 @@ func restart() -> void:
 	var track = bodies[0].track
 	if track != null and "coins" in track:
 		for c in track.coins:
-			c.taken = false
-			if c.has("node") and is_instance_valid(c.node):
-				c.node.visible = true
+			if c is Dictionary:
+				c["taken"] = false
+				var n = c.get("node", null)
+				if n != null and is_instance_valid(n) and n is CanvasItem:
+					n.visible = true
+		if track.has_method("reset_coins"):
+			track.reset_coins()
 	time_left = ROUND
 	over = false
 	started = true
 	wait = 3.0
 	last_count = 0
 	result.text = ""
-	if buttons.has("PLAY"):
+	if buttons.has("PLAY") and is_instance_valid(buttons["PLAY"]):
 		buttons["PLAY"].visible = false
 	for b in bodies:
 		b.reset()
@@ -305,7 +310,7 @@ func _input(event: InputEvent) -> void:
 		return
 	for key in buttons:
 		var button: ColorRect = buttons[key]
-		if not button.visible or not button.get_global_rect().has_point(event.position):
+		if not is_instance_valid(button) or not button.visible or not button.get_global_rect().has_point(event.position):
 			continue
 		if key == "PLAY":
 			restart()
@@ -358,11 +363,11 @@ func _process(delta: float) -> void:
 			var lead = ranking[0]
 			if time_left <= 0.0 or (lead.track != null and lead.s >= lead.track.length):
 				_finish()
-	if buttons.has("BOOST"):
+	if buttons.has("BOOST") and is_instance_valid(buttons["BOOST"]):
 		buttons["BOOST"].modulate.a = 0.35 if bodies[0].cooldown > 0.0 else 1.0
 	_camera(delta)
 	_hud()
-	if minimap != null:
+	if minimap != null and is_instance_valid(minimap):
 		minimap.queue_redraw()
 
 func _ranking() -> Array:
@@ -386,7 +391,7 @@ func _finish() -> void:
 	_confetti(ranking[0].position)
 	var winner: int = ranking[0].lane
 	result.text = "YOU WIN!" if winner == 0 else "%s WINS" % NAMES[winner]
-	if buttons.has("PLAY"):
+	if buttons.has("PLAY") and is_instance_valid(buttons["PLAY"]):
 		buttons["PLAY"].visible = true
 		buttons["PLAY"].get_child(0).text = "PLAY AGAIN"
 
