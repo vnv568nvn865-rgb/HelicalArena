@@ -17,6 +17,7 @@ var _hud_label: Label = null
 var _flash_rect: ColorRect = null
 var _end_panel: PanelContainer = null
 var _end_label: Label = null
+var _held_steer: float = 0.0
 
 func _ready() -> void:
 	time_until_swap = swap_interval_seconds
@@ -79,6 +80,7 @@ func _process(delta: float) -> void:
 
 func _finish_match() -> void:
 	is_match_over = true
+	_held_steer = 0.0
 	set_steer_input(0.0)
 	_sync_active_body_flags()
 	if _flash_rect != null:
@@ -95,6 +97,7 @@ func _perform_swap() -> void:
 	total_swaps += 1
 	last_swap_flash = 0.55
 	_sync_active_body_flags()
+	set_steer_input(_held_steer)
 
 func delay_swap(seconds: float = 5.0) -> void:
 	if is_match_over:
@@ -137,6 +140,7 @@ func cycle_next_body() -> void:
 
 func restart_match() -> void:
 	is_match_over = false
+	_held_steer = 0.0
 	active_body_index = 0
 	total_swaps = 0
 	finishes_count = 0
@@ -170,6 +174,15 @@ func _sync_active_body_flags() -> void:
 			if i != active_body_index or is_match_over:
 				body.set("steer_input", 0.0)
 
+func _on_steer_down(val: float) -> void:
+	_held_steer = val
+	set_steer_input(_held_steer)
+
+func _on_steer_up(val: float) -> void:
+	if is_equal_approx(_held_steer, val):
+		_held_steer = 0.0
+		set_steer_input(0.0)
+
 func _create_hud() -> void:
 	var root := get_parent()
 	if root == null:
@@ -197,7 +210,7 @@ func _create_hud() -> void:
 	var top_bar := VBoxContainer.new()
 	top_bar.offset_left = 20.0
 	top_bar.offset_top = 20.0
-	top_bar.offset_right = 470.0
+	top_bar.offset_right = 490.0
 	top_bar.offset_bottom = 250.0
 	top_bar.add_theme_constant_override("separation", 10)
 	overlay.add_child(top_bar)
@@ -218,17 +231,68 @@ func _create_hud() -> void:
 
 	var restart_btn := Button.new()
 	restart_btn.text = "RESTART"
-	restart_btn.custom_minimum_size = Vector2(140, 52)
+	restart_btn.custom_minimum_size = Vector2(130, 52)
 	restart_btn.focus_mode = Control.FOCUS_NONE
 	restart_btn.pressed.connect(restart_match)
 	actions.add_child(restart_btn)
 
 	var cam_btn := Button.new()
 	cam_btn.text = "CAM VIEW"
-	cam_btn.custom_minimum_size = Vector2(140, 52)
+	cam_btn.custom_minimum_size = Vector2(130, 52)
 	cam_btn.focus_mode = Control.FOCUS_NONE
 	cam_btn.pressed.connect(cycle_camera_view)
 	actions.add_child(cam_btn)
+
+	var swap_btn := Button.new()
+	swap_btn.text = "SWAP"
+	swap_btn.custom_minimum_size = Vector2(110, 52)
+	swap_btn.focus_mode = Control.FOCUS_NONE
+	swap_btn.pressed.connect(cycle_next_body)
+	actions.add_child(swap_btn)
+
+	# أزرار التحكم اللمسية بالأسفل
+	var bottom_bar := HBoxContainer.new()
+	bottom_bar.anchor_left = 0.0
+	bottom_bar.anchor_right = 1.0
+	bottom_bar.anchor_top = 1.0
+	bottom_bar.anchor_bottom = 1.0
+	bottom_bar.offset_left = 24.0
+	bottom_bar.offset_right = -24.0
+	bottom_bar.offset_top = -124.0
+	bottom_bar.offset_bottom = -24.0
+	bottom_bar.add_theme_constant_override("separation", 16)
+	overlay.add_child(bottom_bar)
+
+	var left_btn := Button.new()
+	left_btn.text = "◀ LEFT"
+	left_btn.custom_minimum_size = Vector2(180, 96)
+	left_btn.add_theme_font_size_override("font_size", 26)
+	left_btn.focus_mode = Control.FOCUS_NONE
+	left_btn.button_down.connect(_on_steer_down.bind(-1.0))
+	left_btn.button_up.connect(_on_steer_up.bind(-1.0))
+	bottom_bar.add_child(left_btn)
+
+	var right_btn := Button.new()
+	right_btn.text = "RIGHT ▶"
+	right_btn.custom_minimum_size = Vector2(180, 96)
+	right_btn.add_theme_font_size_override("font_size", 26)
+	right_btn.focus_mode = Control.FOCUS_NONE
+	right_btn.button_down.connect(_on_steer_down.bind(1.0))
+	right_btn.button_up.connect(_on_steer_up.bind(1.0))
+	bottom_bar.add_child(right_btn)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_bar.add_child(spacer)
+
+	var dash_btn := Button.new()
+	dash_btn.text = "⚡ DASH"
+	dash_btn.custom_minimum_size = Vector2(210, 96)
+	dash_btn.add_theme_font_size_override("font_size", 26)
+	dash_btn.focus_mode = Control.FOCUS_NONE
+	dash_btn.pressed.connect(trigger_active_dash)
+	bottom_bar.add_child(dash_btn)
 
 	_end_panel = PanelContainer.new()
 	_end_panel.visible = false
