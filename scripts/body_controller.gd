@@ -1,60 +1,55 @@
 extends CharacterBody3D
 
-@export var arena_radius: float = 24.0
-@export var base_speed: float = 6.5
-@export var steer_speed: float = 2.6
-@export var dash_impulse: float = 7.5
-@export var orbit_assist: float = 0.25
-@export var end_bounce_turn: float = 2.2
+@export var lane_index: int = 0
+@export var lane_x: float = -6.0
+@export var track_length: float = 48.0
+@export var start_z: float = 22.0
+@export var finish_z: float = -22.0
+@export var base_speed: float = 10.5
+@export var steer_speed: float = 2.2
+@export var dash_impulse: float = 9.0
 
 var steer_input: float = 0.0
 var is_active_body: bool = false
 var _dash_boost: float = 0.0
-var _turn_cooldown: float = 0.0
+var _lane_offset: float = 0.0
 
-func _physics_process(delta: float) -> void:
-	if _turn_cooldown > 0.0:
-		_turn_cooldown = maxf(0.0, _turn_cooldown - delta)
+signal crossed_finish(body_index: int)
 
-	var effective_steer := steer_input
-	if absf(effective_steer) < 0.05 and is_active_body:
-		effective_steer = orbit_assist * 0.25
-	rotate_y(effective_steer * steer_speed * delta)
+func _ready() -> void:
+	_lane_offset = 0.0
+	reset_to_start()
 
-	_dash_boost = move_toward(_dash_boost, 0.0, delta * 12.0)
-
-	var forward := -global_transform.basis.z.normalized()
-	var current_speed := base_speed + _dash_boost
-	velocity.x = forward.x * current_speed
-	velocity.z = forward.z * current_speed
-
-	# تثبيت الارتفاع لتجنب القفز المتكرر عند الحافة أو النهاية
-	if global_position.y > 1.55:
-		velocity.y = -6.0
-	elif global_position.y < 1.45:
-		velocity.y = 2.0
-	else:
-		velocity.y = 0.0
-
-	move_and_slide()
-	_handle_arena_bounds()
+func reset_to_start() -> void:
+	_lane_offset = 0.0
+	_dash_boost = 0.0
+	steer_input = 0.0
+	velocity = Vector3.ZERO
+	rotation = Vector3.ZERO
+	global_position = Vector3(lane_x, 1.3, start_z)
 
 func trigger_dash() -> void:
 	_dash_boost = dash_impulse
 
-func _handle_arena_bounds() -> void:
-	var pos := global_position
-	var flat := Vector2(pos.x, pos.z)
-	var dist := flat.length()
+func _physics_process(delta: float) -> void:
+	_dash_boost = move_toward(_dash_boost, 0.0, delta * 14.0)
 
-	if dist > arena_radius:
-		var dir := flat.normalized()
-		var clamped := dir * (arena_radius - 0.6)
-		global_position = Vector3(clamped.x, 1.5, clamped.y)
-		velocity.y = 0.0
+	# توجيه جانبي محدود داخل عرض المسار فقط (بدون دوران عشوائي أو قفز)
+	var target_offset := clampf(_lane_offset + steer_input * steer_speed * delta * 2.2, -2.2, 2.2)
+	_lane_offset = lerpf(_lane_offset, target_offset, min(1.0, delta * 10.0))
 
-		if _turn_cooldown <= 0.0:
-			# تدوير واضح للداخل حتى لا يعلق أو يقفز في آخر نقطة
-			var inward_yaw := atan2(dir.x, dir.z) + PI
-			rotation.y = lerp_angle(rotation.y, inward_yaw, 0.85)
-			_turn_cooldown = 0.45
+	var speed := base_speed + _dash_boost
+	var desired_x := lane_x + _lane_offset
+	var desired_z := global_position.z - speed * delta
+
+	velocity = Vector3((desired_x - global_position.x) / max(delta, 0.001), 0.0, -speed)
+	global_position = Vector3(desired_x, 1.3, desired_z)
+
+	# ميلان خفيف جداً للاندفاع أو التوجيه لإعطاء إحساس سرعة
+	rotation.z = lerpf(rotation.z, -steer_input * 0.14, min(1.0, delta * 10.0))
+	rotation.x = lerpf(rotation.x, -0.08 if _dash_boost > 1.0 else 0.0, min(1.0, delta * 10.0))
+
+	if global_position.z <= finish_z:
+		emit_signal("crossed_finish", lane_index)
+		global_position.z = start_z
+		_lane_offset = 0.0
