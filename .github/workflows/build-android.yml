@@ -93,7 +93,12 @@ jobs:
 
       - name: Validate Project
         run: |
-          godot --headless --quit --path .
+          timeout 300 godot --headless --path . --quit-after 120 > run.log 2>&1 || true
+          cat run.log
+          if grep -E -A3 "SCRIPT ERROR|Parse Error|ERROR:" run.log > errors.txt; then
+            { echo '### Game errors'; echo '```'; head -n 40 errors.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if grep -qE "SCRIPT ERROR|Parse Error" run.log; then exit 1; fi
 
       - name: Export Debug APK
         run: |
