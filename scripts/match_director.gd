@@ -58,14 +58,21 @@ func _layout() -> void:
 	var v := get_viewport().get_visible_rect().size
 	var u := minf(v.x, v.y) * 0.18
 	var big := Vector2(u * 1.2, u)
-	_put("LEFT", Vector2(20, v.y - u - 20), big)
-	_put("RIGHT", Vector2(35 + big.x, v.y - u - 20), big)
-	_put("DASH", Vector2(v.x - big.x - 20, v.y - u - 20), big)
-	_put("SWAP", Vector2(v.x - big.x - 20, v.y - u * 2 - 35), big)
-	_put("CAM VIEW", Vector2(v.x - big.x - 20, 20), Vector2(big.x, u * 0.6))
-	_put("RESTART", Vector2(v.x - big.x - 20, 30 + u * 0.6), Vector2(big.x, u * 0.6))
-	_put("DELAY +5s", Vector2(20, v.y - u * 1.6 - 35), Vector2(big.x, u * 0.6))
-	_put("RUSH -5s", Vector2(35 + big.x, v.y - u * 1.6 - 35), Vector2(big.x, u * 0.6))
+	# هامش أمان من الحواف والزوايا المنحنية وفتحة الكاميرا
+	var mx := v.x * 0.09
+	var my := v.y * 0.08
+	var left := mx
+	var left2 := mx + big.x + 15.0
+	var right := v.x - mx - big.x
+	var bottom := v.y - my - u
+	_put("LEFT", Vector2(left, bottom), big)
+	_put("RIGHT", Vector2(left2, bottom), big)
+	_put("DELAY +5s", Vector2(left, bottom - u * 0.6 - 15.0), Vector2(big.x, u * 0.6))
+	_put("RUSH -5s", Vector2(left2, bottom - u * 0.6 - 15.0), Vector2(big.x, u * 0.6))
+	_put("DASH", Vector2(right, bottom), big)
+	_put("SWAP", Vector2(right, bottom - u - 15.0), big)
+	_put("CAM VIEW", Vector2(right, my), Vector2(big.x, u * 0.6))
+	_put("RESTART", Vector2(right, my + u * 0.6 + 10.0), Vector2(big.x, u * 0.6))
 	for pair in [[hud, 20.0], [warn, v.y * 0.24], [result, v.y * 0.32]]:
 		pair[0].position = Vector2(0, pair[1])
 		pair[0].size.x = v.x
