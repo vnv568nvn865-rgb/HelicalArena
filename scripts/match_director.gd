@@ -160,16 +160,10 @@ func restart_match() -> void:
 	_update_hud()
 
 func cycle_camera_view() -> void:
-	var root := get_parent()
-	if root == null:
-		return
-	for child in root.get_children():
-		if child.has_method("cycle_cam_mode"):
-			child.cycle_cam_mode()
-			return
-		var rescue := child.get_node_or_null("ViewRescue")
-		if rescue != null and rescue.has_method("cycle_cam_mode"):
-			rescue.cycle_cam_mode()
+	var nodes := get_tree().get_nodes_in_group("view_rescue")
+	for n in nodes:
+		if n != null and n.has_method("cycle_cam_mode"):
+			n.cycle_cam_mode()
 			return
 
 func _capture_spawn_positions() -> void:
@@ -183,133 +177,4 @@ func _apply_clean_spawn_positions() -> void:
 	if root == null:
 		return
 	for i in range(body_count):
-		var body := root.get_node_or_null("Body_%d" % i) as CharacterBody3D
-		if body != null:
-			if i < _spawn_positions.size():
-				body.global_position = _spawn_positions[i]
-			body.velocity = Vector3.ZERO
-			var angle := (TAU / float(max(1, body_count))) * float(i) - PI * 0.5
-			body.rotation = Vector3(0.0, -angle + PI * 0.5, 0.0)
-			body.set("steer_input", 0.0)
-
-func _sync_active_body_flags() -> void:
-	var root := get_parent()
-	if root == null:
-		return
-	for i in range(body_count):
-		var body := root.get_node_or_null("Body_%d" % i)
-		if body != null:
-			body.set("is_active_body", i == active_body_index and not is_match_over)
-			if i != active_body_index or is_match_over:
-				body.set("steer_input", 0.0)
-
-func _create_hud() -> void:
-	var root := get_parent()
-	if root == null:
-		return
-
-	var old := root.get_node_or_null("SwapCoreHud")
-	if old != null:
-		old.queue_free()
-
-	var layer := CanvasLayer.new()
-	layer.name = "SwapCoreHud"
-	layer.layer = 10
-
-	var overlay := Control.new()
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(overlay)
-
-	_flash_rect = ColorRect.new()
-	_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
-	overlay.add_child(_flash_rect)
-
-	var top_bar := VBoxContainer.new()
-	top_bar.anchor_left = 0.0
-	top_bar.anchor_top = 0.0
-	top_bar.offset_left = 20.0
-	top_bar.offset_top = 20.0
-	top_bar.offset_right = 460.0
-	top_bar.offset_bottom = 250.0
-	top_bar.add_theme_constant_override("separation", 10)
-	overlay.add_child(top_bar)
-
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(420, 152)
-	top_bar.add_child(panel)
-
-	var label := Label.new()
-	label.add_theme_font_size_override("font_size", 22)
-	label.add_theme_color_override("font_color", Color.WHITE)
-	panel.add_child(label)
-	_hud_label = label
-
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 10)
-	top_bar.add_child(actions)
-
-	var restart_btn := Button.new()
-	restart_btn.text = "RESTART"
-	restart_btn.custom_minimum_size = Vector2(140, 52)
-	restart_btn.focus_mode = Control.FOCUS_NONE
-	restart_btn.pressed.connect(restart_match)
-	actions.add_child(restart_btn)
-
-	var cam_btn := Button.new()
-	cam_btn.text = "CAM VIEW"
-	cam_btn.custom_minimum_size = Vector2(140, 52)
-	cam_btn.focus_mode = Control.FOCUS_NONE
-	cam_btn.pressed.connect(cycle_camera_view)
-	actions.add_child(cam_btn)
-
-	_end_panel = PanelContainer.new()
-	_end_panel.visible = false
-	_end_panel.anchor_left = 0.5
-	_end_panel.anchor_right = 0.5
-	_end_panel.anchor_top = 0.5
-	_end_panel.anchor_bottom = 0.5
-	_end_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_end_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_end_panel.custom_minimum_size = Vector2(380, 200)
-	overlay.add_child(_end_panel)
-
-	var end_box := VBoxContainer.new()
-	end_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	end_box.add_theme_constant_override("separation", 14)
-	_end_panel.add_child(end_box)
-
-	_end_label = Label.new()
-	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_end_label.add_theme_font_size_override("font_size", 28)
-	end_box.add_child(_end_label)
-
-	var play_again_btn := Button.new()
-	play_again_btn.text = "PLAY AGAIN"
-	play_again_btn.custom_minimum_size = Vector2(180, 56)
-	play_again_btn.focus_mode = Control.FOCUS_NONE
-	play_again_btn.pressed.connect(restart_match)
-	end_box.add_child(play_again_btn)
-
-	root.add_child(layer)
-
-func _update_hud() -> void:
-	if _hud_label == null:
-		return
-	var secs := int(ceil(max(0.0, time_until_swap)))
-	var total_secs := int(ceil(max(0.0, match_time_remaining)))
-	var mins := total_secs / 60
-	var rem_secs := total_secs % 60
-	var body_names := ["Body_0 (Red)", "Body_1 (Green)", "Body_2 (Yellow)"]
-	var current_name := body_names[active_body_index] if active_body_index < body_names.size() else "Body"
-
-	var warn := ""
-	if not is_match_over and secs <= 3:
-		warn = "  [SWAP SOON!]"
-		_hud_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.35))
-	else:
-		_hud_label.add_theme_color_override("font_color", Color.WHITE)
-
-	_hud_label.text = "Match: %02d:%02d | Goals: %d\nActive: %s\nNext Swap: %ds%s\nSwaps: %d" % [mins, rem_secs, goals_scored, current_name, secs, warn, total_swaps]
+		var body := root.get_node_or
