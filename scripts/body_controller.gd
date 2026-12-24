@@ -87,7 +87,7 @@ func setup(index: int, color: Color, owner_track) -> void:
 		glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		bubble_mesh.material = glass
 
-	reset()
+	reset_state()
 
 func _round(radius: float) -> SphereMesh:
 	var mesh := SphereMesh.new()
@@ -104,4 +104,210 @@ func _part(mesh: PrimitiveMesh, pos: Vector3, color: Color, parent: Node3D) -> M
 	node.mesh = mesh
 	node.position = pos
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child
+	parent.add_child(node)
+	return node
+
+func wear(hat_item: int) -> void:
+	if hat != null and is_instance_valid(hat):
+		hat.queue_free()
+		hat = null
+	if hat_item < 0 or hat_item > 2:
+		return
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = [0.4, 0.45, 0.0][hat_item]
+	mesh.bottom_radius = [0.45, 0.35, 0.3][hat_item]
+	mesh.height = [0.25, 0.4, 0.8][hat_item]
+	hat = _part(mesh, Vector3(0, 2.6 + mesh.height / 2.0, 0), [Color.RED, Color.GOLD, Color.MAGENTA][hat_item], pivot)
+
+func reset_state() -> void:
+	mud = 0.0
+	got = 0
+	shook = 0.0
+	s = 0.0
+	offset = 0.0
+	speed = 0.0
+	boost = 0.0
+	cooldown = 0.0
+	safe = 0.0
+	height = 0.0
+	rise = 0.0
+	slot = 0
+	shield = 0.0
+	spring = 0.0
+	slowed = 0.0
+	sfx = ""
+	steer = 0.0
+	_cached_slope_s = -999999.0
+	_cached_slope = 0.0
+	_apply(1.0)
+
+func reset() -> void:
+	reset_state()
+
+func dash() -> void:
+	if cooldown <= 0.0:
+		boost = 0.9
+		sfx = "boost"
+		cooldown = 4.0
+
+func jump() -> void:
+	if height <= 0.0:
+		rise = 13.0 if spring > 0.0 else 9.0
+		sfx = "jump"
+
+func move(dir: int) -> void:
+	slot = clampi(slot + dir, -1, 1)
+
+func _get_slope() -> float:
+	if track == null:
+		return 0.0
+	if absf(s - _cached_slope_s) >= SLOPE_STEP:
+		var p_now: Vector3 = track.point(lane, s, 0.0)
+		var p_next: Vector3 = track.point(lane, s + 1.0, 0.0)
+		_cached_slope = p_next.y - p_now.y
+		_cached_slope_s = s
+	return _cached_slope
+
+func step(delta: float) -> void:
+	if track == null:
+		return
+	var dt := minf(delta, 0.1)
+	cooldown = maxf(cooldown - dt, 0.0)
+	boost = maxf(boost - dt, 0.0)
+	safe = maxf(safe - dt, 0.0)
+	shield = maxf(shield - dt, 0.0)
+	spring = maxf(spring - dt, 0.0)
+	slowed = maxf(slowed - dt, 0.0)
+	mud = maxf(mud - dt, 0.0)
+	shook = maxf(shook - dt, 0.0)
+
+	if not controlled:
+		_think()
+
+	var gap: float = float(track.GAP) if "GAP" in track else 2.6
+	var goal: float = slot * gap
+	var next := lerpf(offset, goal, 1.0 - exp(-11.0 * dt))
+	steer = clampf((goal - offset) / maxf(gap, 0.001), -1.0, 1.0)
+	offset = next
+
+	rise -= 24.0 * dt
+	height = maxf(height + rise * dt, 0.0)
+	if height <= 0.0:
+		rise = 0.0
+
+	var slope := _get_slope()
+	var target := clampf(BASE - slope * 18.0, 6.0, 17.0)
+	if boost > 0.0:
+		target = 21.0
+	if slowed > 0.0:
+		target = 6.0
+	if mud > 0.0:
+		target = 5.0
+	speed = move_toward(speed, target, (18.0 if boost > 0.0 else 5.0) * dt)
+
+	var before := s
+	var track_len: float = float(track.length) if "length" in track else 100.0
+	s = minf(s + speed * dt, track_len)
+
+	var hazards_list: Array = track.hazards if "hazards" in track else []
+	for h in hazards_list:
+		var near: bool = absf(s - h.s) < 1.0 or (before < h.s and s >= h.s)
+		if not near or (height > 0.9 and h.kind != "hammer"):
+			continue
+		if h.kind == "gift":
+			if before < h.s and s >= h.s and absf(offset - h.d) < 1.3:
+				var power := int(h.phase / 1.3) % 3
+				if power == 0:
+					shield = 6.0
+				elif power == 1:
+					spring = 8.0
+				else:
+					slowed = 3.0
+				sfx = ["shield", "spring", "slow"][power]
+		elif h.kind == "boost":
+			if absf(offset - h.d) < 1.3:
+				boost = maxf(boost, 0.8)
+		elif h.kind == "mud":
+			if height <= 0.0 and absf(offset - h.d) < 1.3:
+				mud = 0.8
+		elif h.kind == "bridge":
+			if height <= 0.0:
+				shook = 0.4
+				speed = minf(speed, 9.0)
+		elif h.kind == "hole":
+			if height <= 0.0:
+				s = h.s + 2.5
+				speed = 0.0
+				sfx = "hit"
+				shook = 0.5
+				boost = 0.0
+				break
+		elif safe <= 0.0 and shield <= 0.0 and absf(offset - track.offset_of(h)) < 1.3:
+			speed *= 0.25
+			sfx = "hit"
+			shook = 0.5
+			boost = 0.0
+			safe = 1.2
+
+	if controlled and "coins" in track:
+		var coin_list: Array = track.coins
+		for i in coin_list.size():
+			var c = coin_list[i]
+			if not (c is Dictionary):
+				continue
+			if c.get("taken", false):
+				continue
+			var cs: float = float(c.get("s", -9999.0))
+			var cd: float = float(c.get("d", 0.0))
+			if before <= cs + 0.6 and s >= cs - 0.6 and absf(offset - cd) < 1.75 and height < 2.2:
+				c["taken"] = true
+				var n = c.get("node", null)
+				if n != null and is_instance_valid(n) and n is CanvasItem:
+					n.visible = false
+				if track.has_method("collect_coin"):
+					track.collect_coin(i)
+				got += 1
+				if sfx == "":
+					sfx = "coin"
+
+	_apply(dt)
+
+func _think() -> void:
+	if track == null or not ("hazards" in track):
+		return
+	var gap: float = float(track.GAP) if "GAP" in track else 2.6
+	for h in track.hazards:
+		var ahead: float = h.s - s
+		if ahead < 0.0 or ahead > 10.0:
+			continue
+		if h.kind == "hole" and ahead < maxf(speed * 0.3, 2.0):
+			jump()
+		elif h.kind == "log" or h.kind == "hammer" or h.kind == "boulder":
+			var d: float = track.offset_of(h)
+			if absf(slot * gap - d) < 1.6:
+				slot = 1 if d < 0.0 else -1
+
+func _apply(delta: float) -> void:
+	if track == null:
+		return
+	var a: Vector3 = track.point(lane, s, offset)
+	var look_s := minf(s + 1.0, float(track.length) if "length" in track else s + 1.0)
+	var ahead: Vector3 = track.point(lane, look_s, offset) - a
+	position = a + Vector3(0, height, 0)
+	if ahead.length_squared() > 0.0001:
+		rotation.y = lerp_angle(rotation.y, atan2(-ahead.x, -ahead.z), minf(delta * 10.0, 1.0))
+	if pivot != null and is_instance_valid(pivot):
+		pivot.rotation.z = lerpf(pivot.rotation.z, -steer * 0.3, minf(delta * 8.0, 1.0))
+	if marker != null and is_instance_valid(marker):
+		marker.visible = controlled
+	if bubble != null and is_instance_valid(bubble):
+		bubble.visible = shield > 0.0
+	stride += delta * speed * 1.1
+	var swing := sin(stride) * clampf(speed / 11.0, 0.0, 1.0)
+	var is_air := height > 0.1
+	for i in limbs.size():
+		var limb_node: Node3D = limbs[i]
+		if not is_instance_valid(limb_node):
+			continue
+		var turn := swing if i == 0 or i == 3 else -swing
+		limb_node.rotation.x = 1.2 if is_air else turn
