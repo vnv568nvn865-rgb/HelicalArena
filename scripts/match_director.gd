@@ -2,8 +2,9 @@ extends Node
 
 const ROUND := 180.0
 const NAMES := ["YOU", "BLUE", "YELLOW"]
+const SHOP := [["CAP", 10], ["CROWN", 30], ["PARTY HAT", 20]]
 
-var bodies: Array
+var bodies: Array = []
 var camera: Camera3D
 var time_left := ROUND
 var over := false
@@ -19,43 +20,58 @@ var owned: Array = []
 var item := -1
 var worn := -1
 var muted := false
-const SHOP := [["CAP", 10], ["CROWN", 30], ["PARTY HAT", 20]]
 var hud: Label
 var result: Label
 var layer: CanvasLayer
+var _confetti_mats: Array[StandardMaterial3D] = []
+var _confetti_mesh: BoxMesh
 
 func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	bodies = list
 	camera = cam
+	if bodies.is_empty():
+		return
 	bodies[0].controlled = true
+
+	if layer != null and is_instance_valid(layer):
+		layer.queue_free()
+	buttons.clear()
+	players.clear()
+
 	layer = CanvasLayer.new()
 	add_child(layer)
+
 	# قياس ثابت للواجهة مهما كانت إعدادات المشروع
 	DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	var window := get_window()
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	window.content_scale_size = Vector2i(1280, 720)
+
 	root = Control.new()
 	root.layout_direction = Control.LAYOUT_DIRECTION_LTR  # يمنع عكس الأزرار على الهواتف العربية
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
 	hud = _label(30)
 	_anchor(hud, 0.0, 0.0, 1.0, 0.0, Rect2(0, 16, 0, 90))
 	result = _label(72)
 	_anchor(result, 0.0, 0.3, 1.0, 0.3, Rect2(0, 0, 0, 100))
+
 	# الأزرار مثبتة على الزوايا: x = المسافة من الحافة، y = من الأسفل
 	_button("LEFT", 0.0, Rect2(90, -190, 180, 140))
 	_button("BOOST", 0.0, Rect2(90, -350, 180, 140))
 	_button("RIGHT", 1.0, Rect2(-270, -190, 180, 140))
 	_button("JUMP", 1.0, Rect2(-270, -350, 180, 140))
 	_button("PLAY", 0.5, Rect2(-150, -250, 300, 120))
+
 	minimap = Control.new()
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(minimap)
 	_anchor(minimap, 1.0, 0.0, 1.0, 0.0, Rect2(-290, 30, 200, 200))
 	minimap.draw.connect(_draw_map)
+
 	_sound("jump", 350.0, 700.0, 0.15)
 	_sound("boost", 200.0, 900.0, 0.4)
 	_sound("hit", 180.0, 60.0, 0.25)
@@ -64,11 +80,13 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	_sound("shield", 500.0, 1000.0, 0.3)
 	_sound("spring", 300.0, 1100.0, 0.3)
 	_sound("slow", 700.0, 250.0, 0.4)
+	_sound("coin", 900.0, 1400.0, 0.1)
 	_music()
+
 	_button("SHOP", 0.5, Rect2(-310, -115, 200, 80))
 	_button("BUY", 0.5, Rect2(-100, -115, 200, 80))
 	_button("SOUND", 0.5, Rect2(110, -115, 200, 80))
-	_sound("coin", 900.0, 1400.0, 0.1)
+
 	var file := ConfigFile.new()
 	if file.load("user://save.cfg") == OK:
 		wallet = file.get_value("p", "wallet", 0)
@@ -77,6 +95,7 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 		muted = file.get_value("p", "muted", false)
 	AudioServer.set_bus_mute(0, muted)
 	bodies[0].wear(worn)
+
 	restart()
 	_menu(true)
 	started = false
@@ -134,8 +153,8 @@ func _music() -> void:
 	data.resize(notes.size() * step * 2)
 	for n in notes.size():
 		for i in step:
-			var time := float(i) / rate
-			var wave: float = sin(TAU * notes[n] * time) + 0.5 * sin(TAU * notes[n] / 2.0 * time)
+			var t := float(i) / rate
+			var wave: float = sin(TAU * notes[n] * t) + 0.5 * sin(TAU * notes[n] / 2.0 * t)
 			var fade := minf(float(i) / 300.0, 1.0) * (1.0 - float(i) / step)
 			data.encode_s16((n * step + i) * 2, int(wave * fade * 2500.0))
 	var wav := AudioStreamWAV.new()
@@ -150,8 +169,14 @@ func _music() -> void:
 	add_child(player)
 	player.play()
 
+func _play_sound(key: String) -> void:
+	if players.has(key) and is_instance_valid(players[key]):
+		players[key].play()
+
 # تدافع قرب المركز
 func _clash() -> void:
+	if bodies.size() < 3:
+		return
 	for i in 3:
 		var a = bodies[i]
 		var b = bodies[(i + 1) % 3]
@@ -162,17 +187,22 @@ func _clash() -> void:
 				loser.safe = 1.0
 
 func _confetti(at: Vector3) -> void:
-	for color in [Color.GOLD, Color.DEEP_PINK, Color.CYAN]:
-		var bit := BoxMesh.new()
-		bit.size = Vector3(0.18, 0.18, 0.05)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = color
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		bit.material = mat
+	if _confetti_mesh == null:
+		_confetti_mesh = BoxMesh.new()
+		_confetti_mesh.size = Vector3(0.18, 0.18, 0.05)
+	if _confetti_mats.is_empty():
+		for color in [Color.GOLD, Color.DEEP_PINK, Color.CYAN]:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = color
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_confetti_mats.append(mat)
+	for idx in _confetti_mats.size():
+		var mesh := _confetti_mesh.duplicate() as BoxMesh
+		mesh.material = _confetti_mats[idx]
 		var p := CPUParticles3D.new()
-		p.mesh = bit
-		p.amount = 60
-		p.lifetime = 2.5
+		p.mesh = mesh
+		p.amount = 36
+		p.lifetime = 2.2
 		p.one_shot = true
 		p.explosiveness = 0.8
 		p.direction = Vector3.UP
@@ -182,22 +212,29 @@ func _confetti(at: Vector3) -> void:
 		p.position = at + Vector3(0, 2, 0)
 		add_child(p)
 		p.emitting = true
-		get_tree().create_timer(4.0).timeout.connect(p.queue_free)
+		get_tree().create_timer(3.5).timeout.connect(p.queue_free)
 
 func _draw_map() -> void:
+	if minimap == null or bodies.is_empty():
+		return
 	var half := minimap.size / 2.0
 	var k := half.x / 155.0
 	minimap.draw_circle(half, half.x, Color(0, 0, 0, 0.45))
 	for body in bodies:
 		var track = body.track
+		if track == null:
+			continue
 		var line := PackedVector2Array()
-		for i in 121:
-			var p: Vector3 = track.point(body.lane, track.length * i / 120.0, 0.0)
+		for i in 49:
+			var p: Vector3 = track.point(body.lane, track.length * i / 48.0, 0.0)
 			line.append(half + Vector2(p.x, p.z) * k)
 		minimap.draw_polyline(line, Color(track.COLORS[body.lane], 0.5), 2.0)
 	for body in bodies:
+		var track = body.track
+		if track == null:
+			continue
 		var dot := half + Vector2(body.position.x, body.position.z) * k
-		minimap.draw_circle(dot, 7.0 if body.lane == 0 else 5.0, body.track.COLORS[body.lane])
+		minimap.draw_circle(dot, 7.0 if body.lane == 0 else 5.0, track.COLORS[body.lane])
 	minimap.draw_circle(half, 5.0, Color.WHITE)
 
 func _label(font: int, parent: Node = null) -> Label:
@@ -211,7 +248,8 @@ func _label(font: int, parent: Node = null) -> Label:
 
 func _menu(show: bool) -> void:
 	for key in ["SHOP", "BUY", "SOUND"]:
-		buttons[key].visible = show
+		if buttons.has(key):
+			buttons[key].visible = show
 
 func _save() -> void:
 	var file := ConfigFile.new()
@@ -245,16 +283,20 @@ func _shop(key: String) -> void:
 func restart() -> void:
 	_menu(false)
 	bodies[0].wear(worn)
-	for c in bodies[0].track.coins:
-		c.taken = false
-		c.node.visible = true
+	var track = bodies[0].track
+	if track != null and "coins" in track:
+		for c in track.coins:
+			c.taken = false
+			if c.has("node") and is_instance_valid(c.node):
+				c.node.visible = true
 	time_left = ROUND
 	over = false
 	started = true
 	wait = 3.0
 	last_count = 0
 	result.text = ""
-	buttons["PLAY"].visible = false
+	if buttons.has("PLAY"):
+		buttons["PLAY"].visible = false
 	for b in bodies:
 		b.reset()
 
@@ -279,6 +321,8 @@ func _input(event: InputEvent) -> void:
 		return
 
 func _process(delta: float) -> void:
+	if bodies.is_empty():
+		return
 	delta = minf(delta, 0.05)
 	if started and not over:
 		if wait > 0.0:
@@ -286,20 +330,21 @@ func _process(delta: float) -> void:
 			if count != last_count:
 				last_count = count
 				result.text = str(count)
-				players["beep"].play()
+				_play_sound("beep")
 			wait -= delta
 			if wait <= 0.0:
 				result.text = ""
-				players["go"].play()
+				_play_sound("go")
 		else:
 			time_left -= delta
 			for b in bodies:
 				b.step(delta)
+			var ranking := _ranking()
 			for b in bodies:
 				if b.sfx == "slow":
-					var rivals := _ranking()
+					var rivals := ranking.duplicate()
 					rivals.erase(b)
-					if rivals[0].shield <= 0.0:
+					if not rivals.is_empty() and rivals[0].shield <= 0.0:
 						rivals[0].slowed = 3.0
 					if b != bodies[0]:
 						b.sfx = ""
@@ -308,15 +353,17 @@ func _process(delta: float) -> void:
 				wallet += bodies[0].got
 				bodies[0].got = 0
 			if bodies[0].sfx != "":
-				players[bodies[0].sfx].play()
+				_play_sound(bodies[0].sfx)
 				bodies[0].sfx = ""
-			var lead = _ranking()[0]
-			if time_left <= 0.0 or lead.s >= lead.track.length:
+			var lead = ranking[0]
+			if time_left <= 0.0 or (lead.track != null and lead.s >= lead.track.length):
 				_finish()
-	buttons["BOOST"].modulate.a = 0.35 if bodies[0].cooldown > 0.0 else 1.0
+	if buttons.has("BOOST"):
+		buttons["BOOST"].modulate.a = 0.35 if bodies[0].cooldown > 0.0 else 1.0
 	_camera(delta)
 	_hud()
-	minimap.queue_redraw()
+	if minimap != null:
+		minimap.queue_redraw()
 
 func _ranking() -> Array:
 	var order := bodies.duplicate()
@@ -327,30 +374,40 @@ func _hud() -> void:
 	var t := ceili(maxf(time_left, 0.0))
 	var parts: Array = []
 	for b in _ranking():
-		parts.append("%s %d%%" % [NAMES[b.lane], int(100.0 * b.s / b.track.length)])
+		var track_len: float = float(b.track.length) if b.track != null else 1.0
+		parts.append("%s %d%%" % [NAMES[b.lane], int(100.0 * b.s / maxf(track_len, 0.001))])
 	hud.text = "v9   %d:%02d   COINS %d\n%s" % [t / 60, t % 60, wallet, "  >  ".join(parts)]
 
 func _finish() -> void:
 	over = true
 	_menu(true)
 	_save()
-	_confetti(_ranking()[0].position)
-	var winner: int = _ranking()[0].lane
+	var ranking := _ranking()
+	_confetti(ranking[0].position)
+	var winner: int = ranking[0].lane
 	result.text = "YOU WIN!" if winner == 0 else "%s WINS" % NAMES[winner]
-	buttons["PLAY"].visible = true
-	buttons["PLAY"].get_child(0).text = "PLAY AGAIN"
+	if buttons.has("PLAY"):
+		buttons["PLAY"].visible = true
+		buttons["PLAY"].get_child(0).text = "PLAY AGAIN"
 
 func _camera(_delta: float) -> void:
+	if camera == null or bodies.is_empty():
+		return
 	var b: Node3D = bodies[0]
-	var track = bodies[0].track
-	var at: float = minf(bodies[0].s, track.length - 1.0)
-	var offset: float = bodies[0].offset
+	var track = b.track
+	if track == null:
+		return
+	var at: float = minf(b.s, track.length - 1.0)
+	var offset: float = b.offset
 	var ahead: Vector3 = track.point(0, at + 1.0, offset) - track.point(0, at, offset)
 	ahead.y = 0.0
-	ahead = ahead.normalized()
+	if ahead.length_squared() > 0.0001:
+		ahead = ahead.normalized()
+	else:
+		ahead = Vector3.FORWARD
 	# خلف اللاعب تماماً ومثبتة على اتجاه الطريق، فيبقى في وسط الشاشة
 	camera.position = b.position - ahead * 9.0 + Vector3(0, 5.0, 0)
 	camera.look_at(b.position + ahead * 7.0 + Vector3(0, 1.5, 0))
-	var shake: float = bodies[0].shook
+	var shake: float = b.shook
 	camera.h_offset = randf_range(-0.2, 0.2) * shake
 	camera.v_offset = randf_range(-0.2, 0.2) * shake
