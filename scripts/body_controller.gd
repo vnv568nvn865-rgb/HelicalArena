@@ -13,6 +13,7 @@ var safe := 0.0
 var height := 0.0
 var rise := 0.0
 var slot := 0
+var sfx := ""
 var steer := 0.0
 var controlled := false
 var pivot: Node3D
@@ -49,11 +50,13 @@ func reset() -> void:
 func dash() -> void:
 	if cooldown <= 0.0:
 		boost = 0.9
+		sfx = "boost"
 		cooldown = 4.0
 
 func jump() -> void:
 	if height <= 0.0:
 		rise = 9.0
+		sfx = "jump"
 
 func move(dir: int) -> void:
 	slot = clampi(slot + dir, -1, 1)
@@ -65,8 +68,9 @@ func step(delta: float) -> void:
 	if not controlled:
 		_think()
 	var goal: float = slot * track.GAP
-	steer = signf(goal - offset)
-	offset = move_toward(offset, goal, 16.0 * delta)
+	var next := lerpf(offset, goal, 1.0 - exp(-11.0 * delta))
+	steer = clampf((goal - offset) / 2.6, -1.0, 1.0)
+	offset = next
 	rise -= 24.0 * delta
 	height = maxf(height + rise * delta, 0.0)
 	if height <= 0.0:
@@ -90,10 +94,12 @@ func step(delta: float) -> void:
 			if height <= 0.0:
 				s = h.s + 2.5  # يكمل بعد الفجوة، والعقوبة هي فقدان السرعة
 				speed = 0.0
+				sfx = "hit"
 				boost = 0.0
 				break
 		elif safe <= 0.0 and absf(offset - track.offset_of(h)) < 1.3:
 			speed *= 0.25
+			sfx = "hit"
 			boost = 0.0
 			safe = 1.2
 	_apply(delta)
