@@ -3,6 +3,7 @@ extends Node3D
 const HALF := 4.0
 const GAP := 2.6
 const N := 1100
+const USE_MSAA_2X := false
 #const Nature := preload("res://scripts/nature_data.gd")
 const Body := preload("res://scripts/body_controller.gd")
 const Director := preload("res://scripts/match_director.gd")
@@ -17,11 +18,14 @@ var time := 0.0
 
 var _shared_noise: FastNoiseLite
 var _mat_cache: Dictionary = {}
+var _mesh_cache: Dictionary = {}
 
 func _ready() -> void:
 	for child in get_children():
 		child.queue_free()
-	get_viewport().msaa_3d = Viewport.MSAA_2X
+
+	get_viewport().msaa_3d = Viewport.MSAA_2X if USE_MSAA_2X else Viewport.MSAA_DISABLED
+
 	_make_path()
 	_make_hazard_list()
 	_build_sky()
@@ -37,22 +41,15 @@ func _ready() -> void:
 	plaza.top_radius = 13.0
 	plaza.bottom_radius = 15.0
 	plaza.height = 1.6
+	plaza.radial_segments = 24
+	plaza.rings = 1
 	plaza.material = material(Color(0.7, 0.66, 0.55))
 	mesh_node(plaza, Vector3(0, -1.05, 0))
 	box(Vector3(0.6, 12, 0.6), Vector3(0, 5, 0), Color.GOLD, true)
 
 	_build_forest()
 	_build_zones()
-
-	var coin_mat := material(Color(1.0, 0.8, 0.1), true)
-	for c in coins:
-		var disc := CylinderMesh.new()
-		disc.top_radius = 0.45
-		disc.bottom_radius = 0.45
-		disc.height = 0.12
-		disc.material = coin_mat
-		c.node = mesh_node(disc, point(0, c.s, c.d) + Vector3(0, 0.9, 0))
-		c.node.rotation.x = PI / 2.0
+	_build_coins_multimesh()
 
 	var bodies: Array = []
 	for i in 3:
@@ -63,7 +60,7 @@ func _ready() -> void:
 		bodies.append(b)
 
 	var camera := Camera3D.new()
-	camera.far = 1200.0
+	camera.far = 900.0
 	add_child(camera)
 	camera.make_current()
 
@@ -144,9 +141,15 @@ func mesh_node(mesh: Mesh, pos: Vector3) -> MeshInstance3D:
 	return node
 
 func box(size: Vector3, pos: Vector3, color: Color, glow := false) -> MeshInstance3D:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mesh.material = material(color, glow)
+	var key := "box_%s_%s_%s" % [size, color.to_rgba32(), str(glow)]
+	var mesh: BoxMesh
+	if _mesh_cache.has(key):
+		mesh = _mesh_cache[key]
+	else:
+		mesh = BoxMesh.new()
+		mesh.size = size
+		mesh.material = material(color, glow)
+		_mesh_cache[key] = mesh
 	return mesh_node(mesh, pos)
 
 func _in_hole(s: float) -> bool:
@@ -160,7 +163,7 @@ func _build_road(lane: int) -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var s := 0.0
 	while s < length:
-		var e := minf(s + 1.2, length)
+		var e := minf(s + 2.4, length)
 		if not _in_hole((s + e) / 2.0):
 			var q := [point(lane, s, -HALF), point(lane, s, HALF), point(lane, e, HALF), point(lane, e, -HALF)]
 			for i in [0, 1, 2, 0, 2, 3]:
@@ -178,11 +181,10 @@ func _build_road(lane: int) -> void:
 			for side in [-HALF - 0.1, HALF + 0.1]:
 				var turn := Basis(Vector3.UP, at * 2.3 + side).scaled(Vector3.ONE * (0.8 + 0.3 * sin(at * 7.0 + side)))
 				stones.append(Transform3D(turn, point(lane, at, side)))
-		at += 2.6
+		at += 3.9
 	if not stones.is_empty():
 		_scatter(_ball(0.35), stones, 0.1, Color(0.62, 0.62, 0.6).lerp(COLORS[lane], 0.3))
 
-	# خطوط متقطعة مجمعة في MultiMesh لتقليل draw calls
 	var dash_transforms: Array[Transform3D] = []
 	var m := 2.0
 	while m < length - 2.0:
@@ -192,7 +194,7 @@ func _build_road(lane: int) -> void:
 				var dir := point(lane, m + 1.0, d) - point(lane, m, d)
 				var basis := Basis().rotated(Vector3.UP, atan2(-dir.x, -dir.z))
 				dash_transforms.append(Transform3D(basis, p))
-		m += 8.0
+		m += 10.0
 	if not dash_transforms.is_empty():
 		var dash_mesh := BoxMesh.new()
 		dash_mesh.size = Vector3(0.15, 0.05, 1.8)
@@ -207,6 +209,32 @@ func _build_road(lane: int) -> void:
 		mm_node.multimesh = mm
 		mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mm_node)
+
+func _build_coins_multimesh() -> void:
+	if coins.is_empty():
+		return
+	var disc := CylinderMesh.new()
+	disc.top_radius = 0.45
+	disc.bottom_radius = 0.45
+	disc.height = 0.12
+	disc.radial_segments = 12
+	disc.rings = 1
+	disc.material = material(Color(1.0, 0.8, 0.1), true)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = disc
+	mm.instance_count = coins.size()
+	var rot := Basis().rotated(Vector3.RIGHT, PI / 2.0)
+	for i in coins.size():
+		var c: Dictionary = coins[i]
+		var pos := point(0, c.s, c.d) + Vector3(0, 0.9, 0)
+		mm.set_instance_transform(i, Transform3D(rot, pos))
+
+	var mm_node := MultiMeshInstance3D.new()
+	mm_node.multimesh = mm
+	mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mm_node)
 
 func _build_hazards(lane: int) -> void:
 	for h in hazards:
@@ -234,6 +262,8 @@ func _build_hazards(lane: int) -> void:
 			log_mesh.top_radius = 0.45
 			log_mesh.bottom_radius = 0.45
 			log_mesh.height = 1.8
+			log_mesh.radial_segments = 10
+			log_mesh.rings = 1
 			log_mesh.material = material(Color(1.0, 0.85, 0.0), true)
 			node = mesh_node(log_mesh, Vector3.ZERO)
 			for j in [-0.55, 0.0, 0.55]:
@@ -275,14 +305,15 @@ func _move_hazard(h: Dictionary, lane: int) -> void:
 		node.rotation.z = PI / 2.0
 
 func _process(delta: float) -> void:
-	time += minf(delta, 0.1)
+	var dt := minf(delta, 0.1)
+	time += dt
 	for h in hazards:
 		var nodes: Dictionary = h.get("nodes", {})
 		if h.kind == "gift":
 			for lane in 3:
 				var n: Node3D = nodes.get(lane)
 				if is_instance_valid(n):
-					n.rotate_y(delta * 2.0)
+					n.rotate_y(dt * 2.0)
 		elif h.kind == "log" or h.kind == "hammer" or h.kind == "boulder":
 			for lane in 3:
 				_move_hazard(h, lane)
@@ -323,16 +354,15 @@ func _scatter(mesh: PrimitiveMesh, list: Array, lift: float, color: Color, custo
 		mm.set_instance_color(i, color.darkened((i % 7) * 0.05))
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = mm
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(node)
 
 func _build_forest() -> void:
-	var used := {}
 	var pillar_transforms: Array[Transform3D] = []
 	for lane in 3:
-		for i in range(0, int(length), 3):
+		for i in range(0, int(length), 18):
 			var r := point(lane, i, 0.0)
-			used[Vector2i(floori(r.x / 4.0), floori(r.z / 4.0))] = true
-			if i % 18 == 0 and r.y > 1.5:
+			if r.y > 1.5:
 				var h := r.y + 1.5
 				var basis := Basis.IDENTITY.scaled(Vector3(0.8, h, 0.8))
 				pillar_transforms.append(Transform3D(basis, Vector3(r.x, (r.y - 1.6) / 2.0, r.z)))
@@ -349,11 +379,14 @@ func _build_forest() -> void:
 			mm.set_instance_transform(i, pillar_transforms[i])
 		var mm_pillars := MultiMeshInstance3D.new()
 		mm_pillars.multimesh = mm
+		mm_pillars.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mm_pillars)
 
 	var river := TorusMesh.new()
 	river.inner_radius = 68.0
 	river.outer_radius = 78.0
+	river.rings = 24
+	river.ring_segments = 8
 	river.material = _shader("""shader_type spatial;
 varying vec3 wp;
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -365,48 +398,23 @@ void fragment() {
 	var water := mesh_node(river, Vector3(0, -1.45, 0))
 	water.scale.y = 0.02
 
-	# تعطيل توليد 4500 شجرة/عشب مؤقتاً لحين إعادة nature_data.gd بشكل خفيف
-	# أو إعادة تفعيل _plant بعد توفير مصدر بيانات صالح.
-
-func _model(key: String, snowy: bool) -> ArrayMesh:
-	return ArrayMesh.new()
-
-func _plant(key: String, list: Array, size: float, snowy := false) -> void:
-	if list.is_empty():
-		return
-	var mesh := _model(key, snowy)
-	if mesh == null or mesh.get_surface_count() == 0:
-		return
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = list.size()
-	for i in list.size():
-		var t: Transform3D = list[i]
-		mm.set_instance_transform(i, t.scaled_local(Vector3.ONE * size))
-	var node := MultiMeshInstance3D.new()
-	node.multimesh = mm
-	if size < 3.5:
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(node)
-
 func _build_zones() -> void:
 	for zone in [[92.0, Color(0.28, 0.2, 0.2), -1.49], [48.0, Color(0.9, 0.93, 0.98), -1.47]]:
 		var disc := _low(zone[0], zone[0], 0.02)
-		disc.radial_segments = 64
+		disc.radial_segments = 32
 		var tint: Color = zone[1]
 		disc.material = _textured(tint.darkened(0.15), tint.lightened(0.08), 0.05)
 		if zone[0] > 60.0:
 			var ring := TorusMesh.new()
 			ring.inner_radius = 80.0
 			ring.outer_radius = 92.0
+			ring.rings = 24
+			ring.ring_segments = 6
 			ring.material = disc.material
 			mesh_node(ring, Vector3(0, -1.48, 0)).scale.y = 0.02
 		else:
 			mesh_node(disc, Vector3(0, zone[2], 0))
 
-	var arch_box := BoxMesh.new()
-	arch_box.material = material(Color(0.3, 0.24, 0.3))
 	for lane in 3:
 		var at := length * 0.55
 		while at < length * 0.7:
@@ -437,8 +445,8 @@ func _textured(from: Color, to: Color, scale_by: float) -> StandardMaterial3D:
 	ramp.set_color(0, from)
 	ramp.set_color(1, to)
 	var texture := NoiseTexture2D.new()
-	texture.width = 128
-	texture.height = 128
+	texture.width = 96
+	texture.height = 96
 	texture.seamless = true
 	texture.noise = _shared_noise
 	texture.color_ramp = ramp
@@ -488,8 +496,7 @@ void sky() {
 	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.15
-	env.glow_enabled = true
-	env.glow_intensity = 0.4
+	env.glow_enabled = false
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.15
 	env.fog_enabled = true
