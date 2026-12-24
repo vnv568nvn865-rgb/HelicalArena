@@ -1,346 +1,177 @@
 extends Node
 
-@export var swap_interval_seconds: float = 15.0
-@export var match_duration_seconds: float = 180.0
-@export var body_count: int = 3
+const ROUND := 180.0
+const SWAP_EVERY := 15.0
+const NAMES := ["R", "G", "Y"]
 
-var active_body_index: int = 0
-var time_until_swap: float = 15.0
-var match_time_remaining: float = 180.0
-var total_swaps: int = 0
-var finishes_count: int = 0
-var body_finishes: Array[int] = [0, 0, 0]
-var last_swap_flash: float = 0.0
-var is_match_over: bool = false
+var bodies: Array
+var camera: Camera3D
+var colors: Array
+var active := 0
+var time_left := ROUND
+var swap_left := SWAP_EVERY
+var view := 0
+var over := false
+var buttons := {}
+var fingers := {}
+var hud: Label
+var warn: Label
+var result: Label
+var layer: CanvasLayer
 
-var _hud_label: Label = null
-var _flash_rect: ColorRect = null
-var _end_panel: PanelContainer = null
-var _end_label: Label = null
-var _held_steer: float = 0.0
+func setup(list: Array, cam: Camera3D, palette: Array) -> void:
+	bodies = list
+	camera = cam
+	colors = palette
+	layer = CanvasLayer.new()
+	add_child(layer)
+	hud = _label(32)
+	warn = _label(44)
+	result = _label(48)
+	for key in ["LEFT", "RIGHT", "DASH", "SWAP", "CAM VIEW", "RESTART", "DELAY +5s", "RUSH -5s"]:
+		var panel := ColorRect.new()
+		panel.color = Color(1, 1, 1, 0.18)
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var text := Label.new()
+		text.text = key
+		text.set_anchors_preset(Control.PRESET_FULL_RECT)
+		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		text.add_theme_font_size_override("font_size", 26)
+		panel.add_child(text)
+		layer.add_child(panel)
+		buttons[key] = panel
+	get_viewport().size_changed.connect(_layout)
+	_layout()
+	restart()
 
-func _ready() -> void:
-	time_until_swap = swap_interval_seconds
-	match_time_remaining = match_duration_seconds
-	call_deferred("_initialize_match")
+func _label(font: int) -> Label:
+	var l := Label.new()
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", font)
+	l.add_theme_constant_override("outline_size", 8)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	layer.add_child(l)
+	return l
 
-func _initialize_match() -> void:
-	_bind_bodies()
-	_create_hud()
-	_sync_active_body_flags()
-	_update_hud()
+func _layout() -> void:
+	var v := get_viewport().get_visible_rect().size
+	var u := minf(v.x, v.y) * 0.18
+	var big := Vector2(u * 1.2, u)
+	_put("LEFT", Vector2(20, v.y - u - 20), big)
+	_put("RIGHT", Vector2(35 + big.x, v.y - u - 20), big)
+	_put("DASH", Vector2(v.x - big.x - 20, v.y - u - 20), big)
+	_put("SWAP", Vector2(v.x - big.x - 20, v.y - u * 2 - 35), big)
+	_put("CAM VIEW", Vector2(v.x - big.x - 20, 20), Vector2(big.x, u * 0.6))
+	_put("RESTART", Vector2(v.x - big.x - 20, 30 + u * 0.6), Vector2(big.x, u * 0.6))
+	_put("DELAY +5s", Vector2(20, v.y - u * 1.6 - 35), Vector2(big.x, u * 0.6))
+	_put("RUSH -5s", Vector2(35 + big.x, v.y - u * 1.6 - 35), Vector2(big.x, u * 0.6))
+	for pair in [[hud, 20.0], [warn, v.y * 0.24], [result, v.y * 0.32]]:
+		pair[0].position = Vector2(0, pair[1])
+		pair[0].size.x = v.x
 
-func _bind_bodies() -> void:
-	var root := get_parent()
-	if root == null:
-		return
-	var lane_xs := [-6.5, 0.0, 6.5]
-	for i in range(body_count):
-		var body := root.get_node_or_null("Body_%d" % i) as Node
-		if body == null:
+func _put(key: String, pos: Vector2, size: Vector2) -> void:
+	buttons[key].position = pos
+	buttons[key].size = size
+
+func restart() -> void:
+	time_left = ROUND
+	swap_left = SWAP_EVERY
+	over = false
+	result.text = ""
+	warn.text = ""
+	buttons["RESTART"].get_child(0).text = "RESTART"
+	for b in bodies:
+		b.reset()
+	_control(0)
+
+func _control(index: int) -> void:
+	active = index
+	for i in bodies.size():
+		bodies[i].controlled = i == active
+
+func _swap() -> void:
+	_control((active + 1) % bodies.size())
+	swap_left = SWAP_EVERY
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_press(event.index, event.position)
+		else:
+			fingers.erase(event.index)
+	elif event is InputEventScreenDrag:
+		var key: String = fingers.get(event.index, "")
+		if key == "LEFT" or key == "RIGHT":
+			for other in ["LEFT", "RIGHT"]:
+				if buttons[other].get_rect().has_point(event.position):
+					fingers[event.index] = other
+
+func _press(finger: int, pos: Vector2) -> void:
+	for key in buttons:
+		if not buttons[key].get_rect().has_point(pos):
 			continue
-		body.set("lane_index", i)
-		body.set("lane_x", lane_xs[i] if i < lane_xs.size() else float(i - 1) * 6.5)
-		if body.has_signal("crossed_finish") and not body.is_connected("crossed_finish", _on_body_crossed_finish):
-			body.crossed_finish.connect(_on_body_crossed_finish)
-		if body.has_method("reset_to_start"):
-			body.reset_to_start()
+		fingers[finger] = key
+		if key == "CAM VIEW":
+			view = (view + 1) % 3
+		elif key == "RESTART":
+			restart()
+		elif not over and key == "DASH":
+			bodies[active].dash()
+		elif not over and key == "SWAP":
+			_swap()
+		elif not over and key == "DELAY +5s":
+			swap_left = minf(swap_left + 5.0, 30.0)
+		elif not over and key == "RUSH -5s":
+			swap_left = maxf(swap_left - 5.0, 1.0)
 
-func _on_body_crossed_finish(body_index: int) -> void:
-	if is_match_over:
-		return
-	finishes_count += 1
-	if body_index >= 0 and body_index < body_finishes.size():
-		body_finishes[body_index] += 1
-	last_swap_flash = 0.25
-	_update_hud()
+func _physics_process(delta: float) -> void:
+	if not over:
+		time_left -= delta
+		swap_left -= delta
+		if swap_left <= 0.0:
+			_swap()
+		var held := fingers.values()
+		bodies[active].steer = float("RIGHT" in held) - float("LEFT" in held)
+		for b in bodies:
+			b.step(delta)
+		warn.text = "SWAP IN %d" % ceili(swap_left) if swap_left <= 3.0 else ""
+		warn.modulate = Color.ORANGE
+		if time_left <= 0.0:
+			_finish()
+	_camera(delta)
+	_hud()
 
-func _process(delta: float) -> void:
-	if is_match_over:
-		return
+func _ranking() -> Array:
+	var order := bodies.duplicate()
+	order.sort_custom(func(a, b): return a.s > b.s)
+	return order
 
-	match_time_remaining = maxf(0.0, match_time_remaining - delta)
-	if match_time_remaining <= 0.0:
-		_finish_match()
-		return
+func _hud() -> void:
+	var t := ceili(maxf(time_left, 0.0))
+	var parts: Array = []
+	for b in _ranking():
+		parts.append("%s:%d" % [NAMES[b.lane], b.laps()])
+	hud.text = "%d:%02d   SWAP %d\n%s\nYOU: %s" % [t / 60, t % 60, ceili(swap_left), " > ".join(parts), NAMES[active]]
 
-	time_until_swap -= delta
-	if time_until_swap <= 0.0:
-		_perform_swap()
-		time_until_swap = swap_interval_seconds
+func _finish() -> void:
+	over = true
+	warn.text = ""
+	var order := _ranking()
+	var text := "WINNER: %s\n" % NAMES[order[0].lane]
+	for b in order:
+		text += "\n%s   laps %d   %d m" % [NAMES[b.lane], b.laps(), int(b.s)]
+	result.text = text
+	result.modulate = colors[order[0].lane]
+	buttons["RESTART"].get_child(0).text = "PLAY AGAIN"
 
-	if last_swap_flash > 0.0:
-		last_swap_flash = maxf(0.0, last_swap_flash - delta)
-		if _flash_rect != null:
-			var c := _flash_rect.color
-			c.a = clampf(last_swap_flash * 0.45, 0.0, 0.25)
-			_flash_rect.color = c
-
-	_update_hud()
-
-func _finish_match() -> void:
-	is_match_over = true
-	_held_steer = 0.0
-	set_steer_input(0.0)
-	_sync_active_body_flags()
-	if _flash_rect != null:
-		_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
-	if _end_panel != null:
-		_end_label.text = "RACE COMPLETE! (3:00)\nFinishes: %d | Swaps: %d\nR:%d  G:%d  Y:%d" % [
-			finishes_count, total_swaps, body_finishes[0], body_finishes[1], body_finishes[2]
-		]
-		_end_panel.visible = true
-	_update_hud()
-
-func _perform_swap() -> void:
-	active_body_index = (active_body_index + 1) % body_count
-	total_swaps += 1
-	last_swap_flash = 0.55
-	_sync_active_body_flags()
-	set_steer_input(_held_steer)
-
-func delay_swap(seconds: float = 5.0) -> void:
-	if is_match_over:
-		return
-	time_until_swap += maxf(0.0, seconds)
-	_update_hud()
-
-func rush_swap(seconds: float = 5.0) -> void:
-	if is_match_over:
-		return
-	time_until_swap = maxf(1.0, time_until_swap - maxf(0.0, seconds))
-	_update_hud()
-
-func set_steer_input(val: float) -> void:
-	var root := get_parent()
-	if root == null:
-		return
-	var effective_val := 0.0 if is_match_over else val
-	for i in range(body_count):
-		var body := root.get_node_or_null("Body_%d" % i)
-		if body != null:
-			body.set("steer_input", effective_val if i == active_body_index else 0.0)
-
-func trigger_active_dash() -> void:
-	if is_match_over:
-		return
-	var root := get_parent()
-	if root == null:
-		return
-	var body := root.get_node_or_null("Body_%d" % active_body_index)
-	if body != null and body.has_method("trigger_dash"):
-		body.trigger_dash()
-
-func cycle_next_body() -> void:
-	if is_match_over:
-		return
-	_perform_swap()
-	time_until_swap = swap_interval_seconds
-	_update_hud()
-
-func restart_match() -> void:
-	is_match_over = false
-	_held_steer = 0.0
-	active_body_index = 0
-	total_swaps = 0
-	finishes_count = 0
-	body_finishes = [0, 0, 0]
-	time_until_swap = swap_interval_seconds
-	match_time_remaining = match_duration_seconds
-	last_swap_flash = 0.3
-
-	if _end_panel != null:
-		_end_panel.visible = false
-
-	_bind_bodies()
-	_sync_active_body_flags()
-	_update_hud()
-
-func cycle_camera_view() -> void:
-	var nodes := get_tree().get_nodes_in_group("view_rescue")
-	for n in nodes:
-		if n != null and n.has_method("cycle_cam_mode"):
-			n.cycle_cam_mode()
-			return
-
-func _sync_active_body_flags() -> void:
-	var root := get_parent()
-	if root == null:
-		return
-	for i in range(body_count):
-		var body := root.get_node_or_null("Body_%d" % i)
-		if body != null:
-			body.set("is_active_body", i == active_body_index and not is_match_over)
-			if i != active_body_index or is_match_over:
-				body.set("steer_input", 0.0)
-
-func _on_steer_down(val: float) -> void:
-	_held_steer = val
-	set_steer_input(_held_steer)
-
-func _on_steer_up(val: float) -> void:
-	if is_equal_approx(_held_steer, val):
-		_held_steer = 0.0
-		set_steer_input(0.0)
-
-func _create_hud() -> void:
-	var root := get_parent()
-	if root == null:
-		return
-
-	var old := root.get_node_or_null("SwapCoreHud")
-	if old != null:
-		old.queue_free()
-
-	var layer := CanvasLayer.new()
-	layer.name = "SwapCoreHud"
-	layer.layer = 10
-
-	var overlay := Control.new()
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(overlay)
-
-	_flash_rect = ColorRect.new()
-	_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
-	overlay.add_child(_flash_rect)
-
-	var top_bar := VBoxContainer.new()
-	top_bar.offset_left = 20.0
-	top_bar.offset_top = 20.0
-	top_bar.offset_right = 490.0
-	top_bar.offset_bottom = 250.0
-	top_bar.add_theme_constant_override("separation", 10)
-	overlay.add_child(top_bar)
-
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(430, 148)
-	top_bar.add_child(panel)
-
-	var label := Label.new()
-	label.add_theme_font_size_override("font_size", 22)
-	label.add_theme_color_override("font_color", Color.WHITE)
-	panel.add_child(label)
-	_hud_label = label
-
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 10)
-	top_bar.add_child(actions)
-
-	var restart_btn := Button.new()
-	restart_btn.text = "RESTART"
-	restart_btn.custom_minimum_size = Vector2(130, 52)
-	restart_btn.focus_mode = Control.FOCUS_NONE
-	restart_btn.pressed.connect(restart_match)
-	actions.add_child(restart_btn)
-
-	var cam_btn := Button.new()
-	cam_btn.text = "CAM VIEW"
-	cam_btn.custom_minimum_size = Vector2(130, 52)
-	cam_btn.focus_mode = Control.FOCUS_NONE
-	cam_btn.pressed.connect(cycle_camera_view)
-	actions.add_child(cam_btn)
-
-	var swap_btn := Button.new()
-	swap_btn.text = "SWAP"
-	swap_btn.custom_minimum_size = Vector2(110, 52)
-	swap_btn.focus_mode = Control.FOCUS_NONE
-	swap_btn.pressed.connect(cycle_next_body)
-	actions.add_child(swap_btn)
-
-	# أزرار التحكم اللمسية بالأسفل
-	var bottom_bar := HBoxContainer.new()
-	bottom_bar.anchor_left = 0.0
-	bottom_bar.anchor_right = 1.0
-	bottom_bar.anchor_top = 1.0
-	bottom_bar.anchor_bottom = 1.0
-	bottom_bar.offset_left = 24.0
-	bottom_bar.offset_right = -24.0
-	bottom_bar.offset_top = -124.0
-	bottom_bar.offset_bottom = -24.0
-	bottom_bar.add_theme_constant_override("separation", 16)
-	overlay.add_child(bottom_bar)
-
-	var left_btn := Button.new()
-	left_btn.text = "◀ LEFT"
-	left_btn.custom_minimum_size = Vector2(180, 96)
-	left_btn.add_theme_font_size_override("font_size", 26)
-	left_btn.focus_mode = Control.FOCUS_NONE
-	left_btn.button_down.connect(_on_steer_down.bind(-1.0))
-	left_btn.button_up.connect(_on_steer_up.bind(-1.0))
-	bottom_bar.add_child(left_btn)
-
-	var right_btn := Button.new()
-	right_btn.text = "RIGHT ▶"
-	right_btn.custom_minimum_size = Vector2(180, 96)
-	right_btn.add_theme_font_size_override("font_size", 26)
-	right_btn.focus_mode = Control.FOCUS_NONE
-	right_btn.button_down.connect(_on_steer_down.bind(1.0))
-	right_btn.button_up.connect(_on_steer_up.bind(1.0))
-	bottom_bar.add_child(right_btn)
-
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom_bar.add_child(spacer)
-
-	var dash_btn := Button.new()
-	dash_btn.text = "⚡ DASH"
-	dash_btn.custom_minimum_size = Vector2(210, 96)
-	dash_btn.add_theme_font_size_override("font_size", 26)
-	dash_btn.focus_mode = Control.FOCUS_NONE
-	dash_btn.pressed.connect(trigger_active_dash)
-	bottom_bar.add_child(dash_btn)
-
-	_end_panel = PanelContainer.new()
-	_end_panel.visible = false
-	_end_panel.anchor_left = 0.5
-	_end_panel.anchor_right = 0.5
-	_end_panel.anchor_top = 0.5
-	_end_panel.anchor_bottom = 0.5
-	_end_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_end_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_end_panel.custom_minimum_size = Vector2(400, 220)
-	overlay.add_child(_end_panel)
-
-	var end_box := VBoxContainer.new()
-	end_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	end_box.add_theme_constant_override("separation", 14)
-	_end_panel.add_child(end_box)
-
-	_end_label = Label.new()
-	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_end_label.add_theme_font_size_override("font_size", 26)
-	end_box.add_child(_end_label)
-
-	var play_again_btn := Button.new()
-	play_again_btn.text = "PLAY AGAIN"
-	play_again_btn.custom_minimum_size = Vector2(180, 56)
-	play_again_btn.focus_mode = Control.FOCUS_NONE
-	play_again_btn.pressed.connect(restart_match)
-	end_box.add_child(play_again_btn)
-
-	root.add_child(layer)
-
-func _update_hud() -> void:
-	if _hud_label == null:
-		return
-	var secs := int(ceil(max(0.0, time_until_swap)))
-	var total_secs := int(ceil(max(0.0, match_time_remaining)))
-	var mins := total_secs / 60
-	var rem_secs := total_secs % 60
-	var body_names := ["Body_0 (Red)", "Body_1 (Green)", "Body_2 (Yellow)"]
-	var current_name := body_names[active_body_index] if active_body_index < body_names.size() else "Body"
-
-	var warn := ""
-	if not is_match_over and secs <= 3:
-		warn = "  [SWAP SOON!]"
-		_hud_label.add_theme_color_override("font_color", Color(1.0, 0.35, 0.35))
-	else:
-		_hud_label.add_theme_color_override("font_color", Color.WHITE)
-
-	_hud_label.text = "Time: %02d:%02d | Laps: %d\nActive: %s\nNext Swap: %ds%s\nSwaps: %d" % [
-		mins, rem_secs, finishes_count, current_name, secs, warn, total_swaps
-	]
+func _camera(delta: float) -> void:
+	var b: Node3D = bodies[active]
+	var goal := Vector3(0, 60, 25)
+	var look := Vector3.ZERO
+	if view < 2:
+		var back := b.global_transform.basis.z
+		goal = b.position + back * (8.0 if view == 0 else 14.0) + Vector3(0, 5.0 if view == 0 else 14.0, 0)
+		look = b.position - back * 4.0
+	camera.position = camera.position.lerp(goal, minf(delta * 6.0, 1.0))
+	camera.look_at(look)
