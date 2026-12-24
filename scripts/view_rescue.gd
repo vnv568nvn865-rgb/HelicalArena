@@ -4,16 +4,17 @@ var _cam: Camera3D = null
 var _director: Node = null
 var _goal_mesh: MeshInstance3D = null
 var _active_ring: MeshInstance3D = null
-var _cam_mode: int = 0 # 0: مائلة ثابتة, 1: علوية واسعة, 2: قريبة ثابتة
+var _cam_mode: int = 0
 var _body_materials: Array[StandardMaterial3D] = []
 
 const BODY_COLORS := [
-	Color(0.95, 0.25, 0.25, 1.0), # Body_0 أحمر
-	Color(0.20, 0.85, 0.45, 1.0), # Body_1 أخضر
-	Color(0.98, 0.78, 0.18, 1.0), # Body_2 أصفر
+	Color(0.95, 0.25, 0.25, 1.0),
+	Color(0.20, 0.85, 0.45, 1.0),
+	Color(0.98, 0.78, 0.18, 1.0),
 ]
 
 func _ready() -> void:
+	add_to_group("view_rescue")
 	call_deferred("_ensure_view_setup")
 
 func cycle_cam_mode() -> void:
@@ -31,20 +32,21 @@ func _ensure_view_setup() -> void:
 	if env_node == null:
 		env_node = WorldEnvironment.new()
 		env_node.name = "RescueWorldEnvironment"
-		var env := Environment.new()
-		env.background_mode = Environment.BG_COLOR
-		env.background_color = Color(0.08, 0.10, 0.16, 1.0)
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-		env.ambient_light_color = Color(0.85, 0.9, 1.0, 1.0)
-		env.ambient_light_energy = 1.0
-		env_node.environment = env
 		root.add_child(env_node)
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.07, 0.09, 0.14, 1.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.75, 0.82, 0.95, 1.0)
+	env.ambient_light_energy = 0.9
+	env_node.environment = env
 
 	if _find_first_light(root) == null:
 		var light := DirectionalLight3D.new()
 		light.name = "RescueSun"
 		light.rotation_degrees = Vector3(-52.0, 32.0, 0.0)
-		light.light_energy = 1.5
+		light.light_energy = 1.35
 		root.add_child(light)
 
 	_cam = _find_first_camera(root)
@@ -54,9 +56,8 @@ func _ensure_view_setup() -> void:
 		root.add_child(_cam)
 	_cam.current = true
 
-	_hide_fullscreen_white_rects(root)
-	_separate_overlapping_bodies(root)
-	_apply_debug_materials(root)
+	_flatten_floor_appearance(root)
+	_apply_body_materials(root)
 	_create_center_goal(root)
 	_create_arena_rings(root)
 	_create_active_ring(root)
@@ -75,7 +76,7 @@ func _process(delta: float) -> void:
 		if _director.get("time_until_swap") != null:
 			time_left = float(_director.get("time_until_swap"))
 
-	_update_active_body_feedback(root, active_idx, time_left)
+	_update_feedback(root, active_idx, time_left)
 	_apply_camera_preset(false, delta)
 
 func _apply_camera_preset(instant: bool, delta: float) -> void:
@@ -95,42 +96,40 @@ func _apply_camera_preset(instant: bool, delta: float) -> void:
 	if instant:
 		_cam.global_position = desired_pos
 	else:
-		_cam.global_position = _cam.global_position.lerp(desired_pos, min(1.0, delta * 6.0))
+		_cam.global_position = _cam.global_position.lerp(desired_pos, min(1.0, delta * 8.0))
 
 	_cam.look_at(look_target, Vector3.UP)
 
-func _separate_overlapping_bodies(root: Node) -> void:
-	var bodies: Array[Node3D] = []
-	for i in range(3):
-		var b := root.get_node_or_null("Body_%d" % i) as Node3D
-		if b != null:
-			b.scale = Vector3.ONE
-			bodies.append(b)
+func _flatten_floor_appearance(root: Node) -> void:
+	var floor_node := root.get_node_or_null("Floor") as Node3D
+	if floor_node != null:
+		floor_node.scale = Vector3(1.0, 0.12, 1.0)
+		var mesh_inst := floor_node.get_node_or_null("MeshInstance3D") as MeshInstance3D
+		if mesh_inst != null:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = Color(0.12, 0.16, 0.23, 1.0)
+			mat.roughness = 0.85
+			mesh_inst.material_override = mat
 
-	if bodies.size() < 2:
-		return
+func _apply_body_materials(root: Node) -> void:
+	_body_materials.clear()
+	for i in range(BODY_COLORS.size()):
+		var body_mesh := root.get_node_or_null("Body_%d/MeshInstance3D" % i) as MeshInstance3D
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = BODY_COLORS[i]
+		bmat.emission = BODY_COLORS[i]
+		if body_mesh != null:
+			body_mesh.material_override = bmat
+		_body_materials.append(bmat)
 
-	var too_close := false
-	for i in range(bodies.size()):
-		for j in range(i + 1, bodies.size()):
-			if bodies[i].global_position.distance_to(bodies[j].global_position) < 6.0:
-				too_close = true
-				break
-
-	if too_close:
-		var radius := 13.0
-		for i in range(bodies.size()):
-			var angle := (TAU / float(bodies.size())) * float(i) - PI * 0.5
-			bodies[i].global_position = Vector3(cos(angle) * radius, 1.5, sin(angle) * radius)
-
-func _update_active_body_feedback(root: Node, active_idx: int, time_left: float) -> void:
+func _update_feedback(root: Node, active_idx: int, time_left: float) -> void:
 	for i in range(_body_materials.size()):
 		var mat := _body_materials[i]
 		if mat == null:
 			continue
 		var is_active := (i == active_idx)
 		mat.emission_enabled = is_active
-		mat.emission_energy_multiplier = 1.45 if is_active else 0.0
+		mat.emission_energy_multiplier = 1.4 if is_active else 0.0
 
 	if _active_ring != null:
 		var active_body := root.get_node_or_null("Body_%d" % active_idx) as Node3D
@@ -142,16 +141,13 @@ func _update_active_body_feedback(root: Node, active_idx: int, time_left: float)
 				var col := BODY_COLORS[active_idx] if active_idx < BODY_COLORS.size() else Color.WHITE
 				rmat.albedo_color = col
 				rmat.emission = col
-				rmat.emission_energy_multiplier = 2.6 if time_left <= 3.0 else 1.7
+				rmat.emission_energy_multiplier = 2.4 if time_left <= 3.0 else 1.5
 
 	if _goal_mesh != null:
 		var gmat := _goal_mesh.material_override as StandardMaterial3D
 		if gmat != null:
-			if time_left <= 3.0:
-				var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.018)
-				gmat.emission_energy_multiplier = 1.6 + pulse * 2.2
-			else:
-				gmat.emission_energy_multiplier = 1.6
+			var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.018)
+			gmat.emission_energy_multiplier = (1.6 + pulse * 2.0) if time_left <= 3.0 else 1.5
 
 func _create_center_goal(root: Node) -> void:
 	var existing := root.get_node_or_null("CenterGoal") as MeshInstance3D
@@ -163,7 +159,7 @@ func _create_center_goal(root: Node) -> void:
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 2.8
 	cyl.bottom_radius = 2.8
-	cyl.height = 0.15
+	cyl.height = 0.14
 	goal.mesh = cyl
 	goal.position = Vector3(0.0, 0.58, 0.0)
 
@@ -171,7 +167,7 @@ func _create_center_goal(root: Node) -> void:
 	mat.albedo_color = Color(0.20, 0.95, 1.0, 0.85)
 	mat.emission_enabled = true
 	mat.emission = Color(0.10, 0.85, 1.0, 1.0)
-	mat.emission_energy_multiplier = 1.6
+	mat.emission_energy_multiplier = 1.5
 	goal.material_override = mat
 	root.add_child(goal)
 	_goal_mesh = goal
@@ -181,8 +177,7 @@ func _create_arena_rings(root: Node) -> void:
 		return
 	var holder := Node3D.new()
 	holder.name = "ArenaRings"
-	var radii := [10.0, 18.0, 24.0]
-	for r in radii:
+	for r in [10.0, 18.0, 24.0]:
 		var ring := MeshInstance3D.new()
 		var torus := TorusMesh.new()
 		torus.inner_radius = r - 0.14
@@ -214,28 +209,10 @@ func _create_active_ring(root: Node) -> void:
 
 	var mat := StandardMaterial3D.new()
 	mat.emission_enabled = true
-	mat.emission_energy_multiplier = 1.7
+	mat.emission_energy_multiplier = 1.5
 	ring.material_override = mat
 	root.add_child(ring)
 	_active_ring = ring
-
-func _apply_debug_materials(root: Node) -> void:
-	_body_materials.clear()
-
-	var floor_node := root.get_node_or_null("Floor/MeshInstance3D") as MeshInstance3D
-	if floor_node != null:
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.16, 0.20, 0.28, 1.0)
-		floor_node.material_override = mat
-
-	for i in range(BODY_COLORS.size()):
-		var body_mesh := root.get_node_or_null("Body_%d/MeshInstance3D" % i) as MeshInstance3D
-		var bmat := StandardMaterial3D.new()
-		bmat.albedo_color = BODY_COLORS[i]
-		bmat.emission = BODY_COLORS[i]
-		if body_mesh != null:
-			body_mesh.material_override = bmat
-		_body_materials.append(bmat)
 
 func _find_first_world_env(node: Node) -> WorldEnvironment:
 	if node is WorldEnvironment:
@@ -263,12 +240,3 @@ func _find_first_camera(node: Node) -> Camera3D:
 		if found != null:
 			return found
 	return null
-
-func _hide_fullscreen_white_rects(node: Node) -> void:
-	if node is ColorRect:
-		var rect := node as ColorRect
-		var c := rect.color
-		if c.a > 0.85 and c.r > 0.9 and c.g > 0.9 and c.b > 0.9:
-			rect.visible = false
-	for child in node.get_children():
-		_hide_fullscreen_white_rects(child)
