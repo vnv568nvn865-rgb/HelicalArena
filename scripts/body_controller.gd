@@ -1,25 +1,24 @@
 extends CharacterBody3D
 
 @export var arena_radius: float = 24.0
+@export var min_center_radius: float = 4.2
 @export var base_speed: float = 5.5
 @export var steer_speed: float = 2.6
 @export var dash_impulse: float = 7.0
-@export var orbit_assist: float = 0.35
-@export var separation_radius: float = 3.4
-@export var separation_force: float = 10.0
+@export var orbit_assist: float = 0.25
+@export var separation_radius: float = 4.6
+@export var separation_force: float = 14.0
 
 var steer_input: float = 0.0
 var is_active_body: bool = false
 var _dash_boost: float = 0.0
 
 func _physics_process(delta: float) -> void:
-	# توجيه حول المحور الرأسي + التفاف حلزوني خفيف يساعد في القراءة
 	var effective_steer := steer_input
 	if absf(effective_steer) < 0.05 and is_active_body:
-		effective_steer = orbit_assist * 0.25
+		effective_steer = orbit_assist * 0.2
 	rotate_y(effective_steer * steer_speed * delta)
 
-	# تهدئة دفعة الاندفاع تدريجياً
 	_dash_boost = move_toward(_dash_boost, 0.0, delta * 14.0)
 
 	var forward := -global_transform.basis.z.normalized()
@@ -63,8 +62,8 @@ func _apply_body_separation(delta: float) -> void:
 			push += delta_pos.normalized() * strength * separation_force
 
 	if push.length_squared() > 0.0001:
-		global_position.x += push.x * delta * 1.35
-		global_position.z += push.z * delta * 1.35
+		global_position.x += push.x * delta * 1.6
+		global_position.z += push.z * delta * 1.6
 
 func _keep_inside_arena() -> void:
 	var pos := global_position
@@ -78,11 +77,20 @@ func _keep_inside_arena() -> void:
 		pos.z = clamped.y
 		global_position = pos
 
-		# تدوير خفيف نحو الداخل لتجنب الالتصاق بالحافة دون تجميعها في نقطة واحدة
 		var target_yaw := atan2(-inward.x, -inward.y)
 		rotation.y = lerp_angle(rotation.y, target_yaw, 0.25)
+	elif dist < min_center_radius:
+		var dir := flat.normalized() if dist > 0.001 else Vector2(1.0, 0.0)
+		var push_out := dir * min_center_radius
+		pos.x = push_out.x
+		pos.z = push_out.y
+		global_position = pos
 
-	# حماية من السقوط تحت الأرض
+		# توجيه مماسي حول المركز لمنع الالتصاق أو التكدس في الوسط
+		var tangent := Vector2(-dir.y, dir.x)
+		var target_yaw := atan2(-tangent.x, -tangent.y)
+		rotation.y = lerp_angle(rotation.y, target_yaw, 0.35)
+
 	if pos.y < 1.0:
 		global_position = Vector3(pos.x * 0.5, 2.0, pos.z * 0.5)
 		velocity = Vector3.ZERO
