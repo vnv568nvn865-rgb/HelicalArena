@@ -12,6 +12,7 @@ var cooldown := 0.0
 var safe := 0.0
 var height := 0.0
 var rise := 0.0
+var slot := 0
 var steer := 0.0
 var controlled := false
 var pivot: Node3D
@@ -41,6 +42,7 @@ func reset() -> void:
 	safe = 0.0
 	height = 0.0
 	rise = 0.0
+	slot = 0
 	steer = 0.0
 	_apply(1.0)
 
@@ -53,13 +55,18 @@ func jump() -> void:
 	if height <= 0.0:
 		rise = 9.0
 
+func move(dir: int) -> void:
+	slot = clampi(slot + dir, -1, 1)
+
 func step(delta: float) -> void:
 	cooldown = maxf(cooldown - delta, 0.0)
 	boost = maxf(boost - delta, 0.0)
 	safe = maxf(safe - delta, 0.0)
 	if not controlled:
 		_think()
-	offset = clampf(offset + steer * 4.5 * delta, -1.8, 1.8)
+	var goal: float = slot * track.GAP
+	steer = signf(goal - offset)
+	offset = move_toward(offset, goal, 16.0 * delta)
 	rise -= 24.0 * delta
 	height = maxf(height + rise * delta, 0.0)
 	if height <= 0.0:
@@ -77,29 +84,31 @@ func step(delta: float) -> void:
 		if not near or height > 0.9 and h.kind != "hammer":
 			continue
 		if h.kind == "boost":
-			boost = maxf(boost, 0.8)
+			if absf(offset - h.d) < 1.3:
+				boost = maxf(boost, 0.8)
 		elif h.kind == "hole":
 			if height <= 0.0:
 				s = h.s + 2.5  # يكمل بعد الفجوة، والعقوبة هي فقدان السرعة
 				speed = 0.0
 				boost = 0.0
 				break
-		elif safe <= 0.0 and absf(offset - track.offset_of(h)) < 1.1:
+		elif safe <= 0.0 and absf(offset - track.offset_of(h)) < 1.3:
 			speed *= 0.25
 			boost = 0.0
 			safe = 1.2
 	_apply(delta)
 
 func _think() -> void:
-	steer = clampf(-offset, -0.6, 0.6)
 	for h in track.hazards:
 		var ahead: float = h.s - s
-		if ahead < 0.0 or ahead > 8.0:
+		if ahead < 0.0 or ahead > 10.0:
 			continue
-		if (h.kind == "hole" or h.kind == "log") and ahead < maxf(speed * 0.3, 2.0):
+		if h.kind == "hole" and ahead < maxf(speed * 0.3, 2.0):
 			jump()
-		elif h.kind == "hammer":
-			steer = -1.0 if track.offset_of(h) > offset else 1.0
+		elif h.kind == "log" or h.kind == "hammer":
+			var d: float = track.offset_of(h)
+			if absf(slot * track.GAP - d) < 1.6:
+				slot = 1 if d < 0.0 else -1
 
 func _apply(delta: float) -> void:
 	var a: Vector3 = track.point(lane, s, offset)

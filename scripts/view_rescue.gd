@@ -1,7 +1,8 @@
 extends Node3D
 
-const HALF := 2.4
-const N := 700
+const HALF := 4.0
+const GAP := 2.6
+const N := 1100
 const Body := preload("res://scripts/body_controller.gd")
 const Director := preload("res://scripts/match_director.gd")
 const COLORS := [Color(0.95, 0.2, 0.2), Color(0.2, 0.5, 1.0), Color(1.0, 0.85, 0.1)]
@@ -18,7 +19,7 @@ func _ready() -> void:
 	_make_path()
 	_make_hazard_list()
 	_build_sky()
-	box(Vector3(600, 1, 600), Vector3(0, -2, 0), Color(0.12, 0.3, 0.13))
+	box(Vector3(800, 1, 800), Vector3(0, -2, 0), Color(0.12, 0.3, 0.13))
 	for lane in 3:
 		_build_road(lane)
 		_build_hazards(lane)
@@ -45,8 +46,8 @@ func _ready() -> void:
 func _make_path() -> void:
 	for i in N + 1:
 		var t := float(i) / N
-		var r := lerpf(110.0, 4.0, t)
-		var p := Vector3(cos(t * TAU * 2.0) * r, 3.0 - 3.0 * cos(t * TAU * 4.0), sin(t * TAU * 2.0) * r)
+		var r := lerpf(150.0, 4.0, t)
+		var p := Vector3(cos(t * TAU * 2.5) * r, 3.0 - 3.0 * cos(t * TAU * 6.0), sin(t * TAU * 2.5) * r)
 		if i > 0:
 			length += p.distance_to(samples[i - 1])
 		samples.append(p)
@@ -66,16 +67,14 @@ func _make_hazard_list() -> void:
 	var s := 30.0
 	var k := 0
 	while s < length - 30.0:
-		hazards.append({"kind": kinds[k % 4], "s": s, "phase": k * 1.3})
+		hazards.append({"kind": kinds[k % 4], "s": s, "phase": k * 1.3, "d": ((k * 2 + k / 3) % 3 - 1) * GAP})
 		s += 32.0
 		k += 1
 
 func offset_of(h: Dictionary) -> float:
-	if h.kind == "log":
-		return sin(time * 1.8 + h.phase) * 1.5
 	if h.kind == "hammer":
-		return sin(time * 2.4 + h.phase) * 1.8
-	return 0.0
+		return sin(time * 1.6 + h.phase) * GAP
+	return h.d
 
 func material(color: Color, glow := false) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
@@ -120,6 +119,15 @@ func _build_road(lane: int) -> void:
 		s = e
 	st.set_material(material(COLORS[lane].darkened(0.55)))
 	mesh_node(st.commit(), Vector3.ZERO)
+	# خطوط متقطعة تفصل المسارات الثلاثة
+	var m := 2.0
+	while m < length - 2.0:
+		if not _in_hole(m):
+			for d in [-GAP / 2.0, GAP / 2.0]:
+				var dash := box(Vector3(0.15, 0.05, 1.8), point(lane, m, d) + Vector3(0, 0.05, 0), Color.WHITE, true)
+				var dir := point(lane, m + 1.0, d) - point(lane, m, d)
+				dash.rotation.y = atan2(-dir.x, -dir.z)
+		m += 5.0
 
 func _build_hazards(lane: int) -> void:
 	for h in hazards:
@@ -185,11 +193,11 @@ func _build_forest() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	var spots: Array[Vector3] = []
-	while spots.size() < 450:
-		var p := Vector3(rng.randf_range(-140, 140), -1.5, rng.randf_range(-140, 140))
+	while spots.size() < 600:
+		var p := Vector3(rng.randf_range(-185, 185), -1.5, rng.randf_range(-185, 185))
 		var free := true
 		for r in road:
-			if Vector2(p.x - r.x, p.z - r.z).length_squared() < 36.0:
+			if Vector2(p.x - r.x, p.z - r.z).length_squared() < 49.0:
 				free = false
 				break
 		if free:
