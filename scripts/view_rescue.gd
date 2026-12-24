@@ -628,4 +628,51 @@ func _textured_asset(tex_name: String, from: Color, to: Color, scale_by: float) 
 
 	if _shared_noise == null:
 		_shared_noise = FastNoiseLite.new()
-		_shared_noise
+		_shared_noise.frequency = 0.03
+	var ramp := Gradient.new()
+	ramp.set_color(0, from)
+	ramp.set_color(1, to)
+	var texture := NoiseTexture2D.new()
+	texture.width = 96
+	texture.height = 96
+	texture.seamless = true
+	texture.noise = _shared_noise
+	texture.color_ramp = ramp
+	mat.albedo_texture = texture
+	_mat_cache[key] = mat
+	return mat
+
+func _build_sky() -> void:
+	var sky_mat := _shader("""shader_type sky;
+void sky() {
+	float y = clamp(EYEDIR.y * 1.6 + 0.35, 0.0, 1.0);
+	vec3 horizon = vec3(0.84, 0.92, 1.0);
+	vec3 zenith = vec3(0.35, 0.65, 0.98);
+	vec3 col = mix(horizon, zenith, y);
+	float sun = max(dot(EYEDIR, normalize(vec3(-0.4, 0.55, -0.72))), 0.0);
+	col += vec3(1.0, 0.95, 0.82) * pow(sun, 128.0) * 1.2;
+	COLOR = col;
+}""")
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.95, 0.97, 1.0)
+	env.ambient_light_energy = 1.65
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.tonemap_exposure = 1.15
+	env.glow_enabled = false
+	env.adjustment_enabled = false
+	env.fog_enabled = false
+	var world := WorldEnvironment.new()
+	world.environment = env
+	add_child(world)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-42, 28, 0)
+	sun.light_color = Color(1.0, 0.98, 0.92)
+	sun.light_energy = 2.6
+	sun.shadow_enabled = false
+	add_child(sun)
