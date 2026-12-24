@@ -395,30 +395,30 @@ uniform vec3 tint : source_color;
 void vertex() { VERTEX.x += sin(TIME * 1.6 + float(INSTANCE_ID) * 1.7) * 0.03 * VERTEX.y; }
 void fragment() { ALBEDO = tint; ROUGHNESS = 1.0; }"""
 	var mesh := ArrayMesh.new()
-	for surf in Nature.DATA[key]:
-		var title: String = surf[0]
-		var leafy := title.begins_with("leafs") or title == "grass"
-		var color: Color = palette.get(title, Color(surf[1][0], surf[1][1], surf[1][2]))
-		if snowy and leafy:
-			color = Color(0.88, 0.93, 1.0)
-		var arrays: Array = []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = _vectors(surf[2])
-		arrays[Mesh.ARRAY_NORMAL] = _vectors(surf[3])
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		var mat: Material
-		if leafy:
-			var moving := ShaderMaterial.new()
-			moving.shader = wind
-			moving.set_shader_parameter("tint", color)
-			mat = moving
-		else:
-			var still := StandardMaterial3D.new()
-			still.albedo_color = color
-			still.roughness = 1.0
-			mat = still
-		mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+		# معطّل مؤقتاً بعد حذف nature_data.gd
+	#for surf in Nature.DATA[key]:
+	#	var title: String = surf[0]
+	#	...
 	return mesh
+
+func _plant(key: String, list: Array, size: float, snowy := false) -> void:
+	if list.is_empty():
+		return
+	var mesh := _model(key, snowy)
+	if mesh == null or mesh.get_surface_count() == 0:
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = list.size()
+	for i in list.size():
+		var t: Transform3D = list[i]
+		mm.set_instance_transform(i, t.scaled_local(Vector3.ONE * size))
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = mm
+	if size < 3.5:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
 
 func _plant(key: String, list: Array, size: float, snowy := false) -> void:
 	var mm := MultiMesh.new()
