@@ -96,6 +96,19 @@ func restart_match() -> void:
 	_sync_active_body_flags()
 	_update_hud()
 
+func cycle_camera_view() -> void:
+	var root := get_parent()
+	if root == null:
+		return
+	for child in root.get_children():
+		if child.has_method("cycle_cam_mode"):
+			child.cycle_cam_mode()
+			return
+		var rescue := child.get_node_or_null("ViewRescue")
+		if rescue != null and rescue.has_method("cycle_cam_mode"):
+			rescue.cycle_cam_mode()
+			return
+
 func _capture_spawn_positions() -> void:
 	_spawn_positions.clear()
 	var root := get_parent()
@@ -133,29 +146,54 @@ func _create_hud() -> void:
 	layer.name = "SwapCoreHud"
 	layer.layer = 10
 
+	var overlay := Control.new()
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(overlay)
+
 	_flash_rect = ColorRect.new()
 	_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_flash_rect.color = Color(1.0, 1.0, 1.0, 0.0)
-	layer.add_child(_flash_rect)
+	overlay.add_child(_flash_rect)
+
+	var top_bar := VBoxContainer.new()
+	top_bar.anchor_left = 0.0
+	top_bar.anchor_top = 0.0
+	top_bar.offset_left = 20.0
+	top_bar.offset_top = 20.0
+	top_bar.offset_right = 460.0
+	top_bar.offset_bottom = 220.0
+	top_bar.add_theme_constant_override("separation", 10)
+	overlay.add_child(top_bar)
 
 	var panel := PanelContainer.new()
-	panel.position = Vector2(24, 24)
-	panel.size = Vector2(430, 132)
-	layer.add_child(panel)
+	panel.custom_minimum_size = Vector2(420, 116)
+	top_bar.add_child(panel)
 
 	var label := Label.new()
-	label.add_theme_font_size_override("font_size", 28)
+	label.add_theme_font_size_override("font_size", 24)
 	label.add_theme_color_override("font_color", Color.WHITE)
 	panel.add_child(label)
 	_hud_label = label
 
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	top_bar.add_child(actions)
+
 	var restart_btn := Button.new()
 	restart_btn.text = "RESTART"
-	restart_btn.position = Vector2(24, 168)
-	restart_btn.size = Vector2(150, 56)
+	restart_btn.custom_minimum_size = Vector2(140, 52)
+	restart_btn.focus_mode = Control.FOCUS_NONE
 	restart_btn.pressed.connect(restart_match)
-	layer.add_child(restart_btn)
+	actions.add_child(restart_btn)
+
+	var cam_btn := Button.new()
+	cam_btn.text = "CAM VIEW"
+	cam_btn.custom_minimum_size = Vector2(140, 52)
+	cam_btn.focus_mode = Control.FOCUS_NONE
+	cam_btn.pressed.connect(cycle_camera_view)
+	actions.add_child(cam_btn)
 
 	root.add_child(layer)
 
