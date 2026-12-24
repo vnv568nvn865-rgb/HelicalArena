@@ -328,7 +328,7 @@ func _hud() -> void:
 	var parts: Array = []
 	for b in _ranking():
 		parts.append("%s %d%%" % [NAMES[b.lane], int(100.0 * b.s / b.track.length)])
-	hud.text = "v7   %d:%02d   COINS %d\n%s" % [t / 60, t % 60, wallet, "  >  ".join(parts)]
+	hud.text = "v9   %d:%02d   COINS %d\n%s" % [t / 60, t % 60, wallet, "  >  ".join(parts)]
 
 func _finish() -> void:
 	over = true
