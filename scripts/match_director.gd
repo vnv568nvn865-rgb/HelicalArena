@@ -31,6 +31,7 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	window.content_scale_size = Vector2i(1280, 720)
 	root = Control.new()
+	root.layout_direction = Control.LAYOUT_DIRECTION_LTR  # يمنع عكس الأزرار على الهواتف العربية
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -54,6 +55,10 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	_sound("hit", 180.0, 60.0, 0.25)
 	_sound("beep", 600.0, 600.0, 0.12)
 	_sound("go", 900.0, 900.0, 0.35)
+	_sound("shield", 500.0, 1000.0, 0.3)
+	_sound("spring", 300.0, 1100.0, 0.3)
+	_sound("slow", 700.0, 250.0, 0.4)
+	_music()
 	restart()
 	started = false
 	buttons["PLAY"].visible = true
@@ -100,6 +105,65 @@ func _sound(key: String, from: float, to: float, length: float) -> void:
 	player.stream = wav
 	add_child(player)
 	players[key] = player
+
+# لحن هادئ يتكرر
+func _music() -> void:
+	var rate := 11025
+	var notes := [262.0, 330.0, 392.0, 440.0, 392.0, 330.0, 294.0, 330.0, 349.0, 440.0, 523.0, 440.0, 392.0, 330.0, 294.0, 247.0]
+	var step := int(rate * 0.3)
+	var data := PackedByteArray()
+	data.resize(notes.size() * step * 2)
+	for n in notes.size():
+		for i in step:
+			var time := float(i) / rate
+			var wave: float = sin(TAU * notes[n] * time) + 0.5 * sin(TAU * notes[n] / 2.0 * time)
+			var fade := minf(float(i) / 300.0, 1.0) * (1.0 - float(i) / step)
+			data.encode_s16((n * step + i) * 2, int(wave * fade * 2500.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_end = notes.size() * step
+	var player := AudioStreamPlayer.new()
+	player.stream = wav
+	player.volume_db = -6.0
+	add_child(player)
+	player.play()
+
+# تدافع قرب المركز
+func _clash() -> void:
+	for i in 3:
+		var a = bodies[i]
+		var b = bodies[(i + 1) % 3]
+		if a.position.distance_to(b.position) < 2.5 and a.safe <= 0.0 and b.safe <= 0.0:
+			var loser = a if a.s < b.s else b
+			if loser.shield <= 0.0:
+				loser.speed *= 0.4
+				loser.safe = 1.0
+
+func _confetti(at: Vector3) -> void:
+	for color in [Color.GOLD, Color.DEEP_PINK, Color.CYAN]:
+		var bit := BoxMesh.new()
+		bit.size = Vector3(0.18, 0.18, 0.05)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = color
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bit.material = mat
+		var p := CPUParticles3D.new()
+		p.mesh = bit
+		p.amount = 60
+		p.lifetime = 2.5
+		p.one_shot = true
+		p.explosiveness = 0.8
+		p.direction = Vector3.UP
+		p.spread = 45.0
+		p.initial_velocity_min = 5.0
+		p.initial_velocity_max = 11.0
+		p.position = at + Vector3(0, 2, 0)
+		add_child(p)
+		p.emitting = true
+		get_tree().create_timer(4.0).timeout.connect(p.queue_free)
 
 func _draw_map() -> void:
 	var half := minimap.size / 2.0
@@ -172,6 +236,15 @@ func _process(delta: float) -> void:
 			time_left -= delta
 			for b in bodies:
 				b.step(delta)
+			for b in bodies:
+				if b.sfx == "slow":
+					var rivals := _ranking()
+					rivals.erase(b)
+					if rivals[0].shield <= 0.0:
+						rivals[0].slowed = 3.0
+					if b != bodies[0]:
+						b.sfx = ""
+			_clash()
 			if bodies[0].sfx != "":
 				players[bodies[0].sfx].play()
 				bodies[0].sfx = ""
@@ -193,10 +266,11 @@ func _hud() -> void:
 	var parts: Array = []
 	for b in _ranking():
 		parts.append("%s %d%%" % [NAMES[b.lane], int(100.0 * b.s / b.track.length)])
-	hud.text = "v5   %d:%02d\n%s" % [t / 60, t % 60, "  >  ".join(parts)]
+	hud.text = "v6   %d:%02d\n%s" % [t / 60, t % 60, "  >  ".join(parts)]
 
 func _finish() -> void:
 	over = true
+	_confetti(_ranking()[0].position)
 	var winner: int = _ranking()[0].lane
 	result.text = "YOU WIN!" if winner == 0 else "%s WINS" % NAMES[winner]
 	buttons["PLAY"].visible = true
@@ -204,6 +278,8 @@ func _finish() -> void:
 
 func _camera(delta: float) -> void:
 	var b: Node3D = bodies[0]
-	var goal := b.position + b.global_transform.basis.z * 10.0 + Vector3(0, 6.5, 0)
+	var back := b.global_transform.basis.z
+	var goal := b.position + back * 9.0 + Vector3(0, 4.2, 0)
 	camera.position = camera.position.lerp(goal, 1.0 - exp(-7.0 * delta))
-	camera.look_at(b.position + Vector3(0, 1.0, 0))
+	# النظر للأمام بميل خفيف حتى تظهر السماء والأفق
+	camera.look_at(b.position - back * 8.0 + Vector3(0, 2.0, 0))
