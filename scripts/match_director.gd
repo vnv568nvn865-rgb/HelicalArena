@@ -25,10 +25,8 @@ var muted := false
 var hud: Label
 var result: Label
 var layer: CanvasLayer
-var _confetti_mats: Array[StandardMaterial3D] = []
-var _confetti_mesh: BoxMesh
 var _app_paused := false
-var _map_accum := 0.0
+var _map_timer := 0.0
 var _music_player: AudioStreamPlayer
 
 func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
@@ -75,16 +73,9 @@ func setup(list: Array, cam: Camera3D, _palette: Array) -> void:
 	_anchor(minimap, 1.0, 0.0, 1.0, 0.0, Rect2(-290, 30, 200, 200))
 	minimap.draw.connect(_draw_map)
 
-	_sound("jump", 350.0, 700.0, 0.15)
-	_sound("boost", 200.0, 900.0, 0.4)
-	_sound("hit", 180.0, 60.0, 0.25)
-	_sound("beep", 600.0, 600.0, 0.12)
-	_sound("go", 900.0, 900.0, 0.35)
-	_sound("shield", 500.0, 1000.0, 0.3)
-	_sound("spring", 300.0, 1100.0, 0.3)
-	_sound("slow", 700.0, 250.0, 0.4)
-	_sound("coin", 900.0, 1400.0, 0.1)
-	_music()
+	for key in ["jump", "boost", "hit", "beep", "go", "shield", "spring", "slow", "coin"]:
+		_load_sfx(key)
+	_load_music()
 
 	_button("SHOP", 0.5, Rect2(-310, -115, 200, 80))
 	_button("BUY", 0.5, Rect2(-100, -115, 200, 80))
@@ -152,56 +143,22 @@ func _load_audio_stream(base_name: String) -> AudioStream:
 				return res as AudioStream
 	return null
 
-func _sound(key: String, from: float, to: float, length: float) -> void:
+func _load_sfx(key: String) -> void:
 	var stream := _load_audio_stream(key)
 	if stream == null:
-		# احتياط: توليد صوت قصير بالكود فقط عند غياب الملف الجاهز
-		var rate := 22050
-		var count := int(rate * length)
-		var data := PackedByteArray()
-		data.resize(count * 2)
-		var phase := 0.0
-		for i in count:
-			var k := float(i) / count
-			phase += TAU * lerpf(from, to, k) / rate
-			data.encode_s16(i * 2, int(sin(phase) * (1.0 - k) * 9000.0))
-		var wav := AudioStreamWAV.new()
-		wav.format = AudioStreamWAV.FORMAT_16_BITS
-		wav.mix_rate = rate
-		wav.data = data
-		stream = wav
-
+		return
 	var player := AudioStreamPlayer.new()
 	player.stream = stream
 	add_child(player)
 	players[key] = player
 
-func _music() -> void:
+func _load_music() -> void:
 	if _music_player != null and is_instance_valid(_music_player):
 		_music_player.queue_free()
-
+		_music_player = null
 	var stream := _load_audio_stream("music")
 	if stream == null:
-		# احتياط: توليد لحن متكرر بالكود فقط عند غياب الملف الجاهز
-		var rate := 11025
-		var notes := [262.0, 330.0, 392.0, 440.0, 392.0, 330.0, 294.0, 330.0, 349.0, 440.0, 523.0, 440.0, 392.0, 330.0, 294.0, 247.0]
-		var step := int(rate * 0.3)
-		var data := PackedByteArray()
-		data.resize(notes.size() * step * 2)
-		for n in notes.size():
-			for i in step:
-				var t := float(i) / rate
-				var wave: float = sin(TAU * notes[n] * t) + 0.5 * sin(TAU * notes[n] / 2.0 * t)
-				var fade := minf(float(i) / 300.0, 1.0) * (1.0 - float(i) / step)
-				data.encode_s16((n * step + i) * 2, int(wave * fade * 2500.0))
-		var wav := AudioStreamWAV.new()
-		wav.format = AudioStreamWAV.FORMAT_16_BITS
-		wav.mix_rate = rate
-		wav.data = data
-		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		wav.loop_end = notes.size() * step
-		stream = wav
-
+		return
 	_music_player = AudioStreamPlayer.new()
 	_music_player.stream = stream
 	_music_player.volume_db = -6.0
@@ -226,34 +183,6 @@ func _clash() -> void:
 				loser.speed *= 0.4
 				loser.safe = 1.0
 
-func _confetti(at: Vector3) -> void:
-	if _confetti_mesh == null:
-		_confetti_mesh = BoxMesh.new()
-		_confetti_mesh.size = Vector3(0.18, 0.18, 0.05)
-	if _confetti_mats.is_empty():
-		for color in [Color.GOLD, Color.DEEP_PINK, Color.CYAN]:
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = color
-			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			_confetti_mats.append(mat)
-	for idx in _confetti_mats.size():
-		var mesh := _confetti_mesh.duplicate() as BoxMesh
-		mesh.material = _confetti_mats[idx]
-		var p := CPUParticles3D.new()
-		p.mesh = mesh
-		p.amount = 36
-		p.lifetime = 2.2
-		p.one_shot = true
-		p.explosiveness = 0.8
-		p.direction = Vector3.UP
-		p.spread = 45.0
-		p.initial_velocity_min = 5.0
-		p.initial_velocity_max = 11.0
-		p.position = at + Vector3(0, 2, 0)
-		add_child(p)
-		p.emitting = true
-		get_tree().create_timer(3.5).timeout.connect(p.queue_free)
-
 func _draw_map() -> void:
 	if minimap == null or bodies.is_empty():
 		return
@@ -265,8 +194,8 @@ func _draw_map() -> void:
 		if track == null:
 			continue
 		var line := PackedVector2Array()
-		for i in 33:
-			var p: Vector3 = track.point(body.lane, track.length * i / 32.0, 0.0)
+		for i in 25:
+			var p: Vector3 = track.point(body.lane, track.length * i / 24.0, 0.0)
 			line.append(half + Vector2(p.x, p.z) * k)
 		minimap.draw_polyline(line, Color(track.COLORS[body.lane], 0.5), 2.0)
 	for body in bodies:
@@ -371,7 +300,7 @@ func _input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if _app_paused or bodies.is_empty():
 		return
-	delta = minf(delta, 0.05)
+	var dt := minf(delta, 0.05)
 	if started and not over:
 		if wait > 0.0:
 			var count := ceili(wait)
@@ -379,14 +308,14 @@ func _process(delta: float) -> void:
 				last_count = count
 				result.text = str(count)
 				_play_sound("beep")
-			wait -= delta
+			wait -= dt
 			if wait <= 0.0:
 				result.text = ""
 				_play_sound("go")
 		else:
-			time_left -= delta
+			time_left -= dt
 			for b in bodies:
-				b.step(delta)
+				b.step(dt)
 			var ranking := _ranking()
 			for b in bodies:
 				if b.sfx == "slow":
@@ -408,11 +337,11 @@ func _process(delta: float) -> void:
 				_finish()
 	if buttons.has("BOOST") and is_instance_valid(buttons["BOOST"]):
 		buttons["BOOST"].modulate.a = 0.35 if bodies[0].cooldown > 0.0 else 1.0
-	_camera(delta)
+	_camera(dt)
 	_hud()
-	_map_accum += delta
-	if _map_accum >= 0.1 and minimap != null and is_instance_valid(minimap):
-		_map_accum = 0.0
+	_map_timer += dt
+	if _map_timer >= 0.25 and minimap != null and is_instance_valid(minimap):
+		_map_timer = 0.0
 		minimap.queue_redraw()
 
 func _ranking() -> Array:
@@ -433,7 +362,6 @@ func _finish() -> void:
 	_menu(true)
 	_save()
 	var ranking := _ranking()
-	_confetti(ranking[0].position)
 	var winner: int = ranking[0].lane
 	result.text = "YOU WIN!" if winner == 0 else "%s WINS" % NAMES[winner]
 	if buttons.has("PLAY") and is_instance_valid(buttons["PLAY"]):
