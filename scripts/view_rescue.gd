@@ -4,6 +4,7 @@ const HALF := 4.0
 const GAP := 2.6
 const N := 1100
 const USE_MSAA_2X := false
+const ASSETS_DIR := "res://assets"
 #const Nature := preload("res://scripts/nature_data.gd")
 const Body := preload("res://scripts/body_controller.gd")
 const Director := preload("res://scripts/match_director.gd")
@@ -19,6 +20,8 @@ var time := 0.0
 var _shared_noise: FastNoiseLite
 var _mat_cache: Dictionary = {}
 var _mesh_cache: Dictionary = {}
+var _coin_mm: MultiMeshInstance3D
+var _coin_rot := Basis().rotated(Vector3.RIGHT, PI / 2.0)
 
 func _ready() -> void:
 	for child in get_children():
@@ -31,7 +34,12 @@ func _ready() -> void:
 	_build_sky()
 
 	var ground := box(Vector3(800, 1, 800), Vector3(0, -2, 0), Color.WHITE)
-	(ground.mesh as BoxMesh).material = _textured(Color(0.1, 0.26, 0.08), Color(0.3, 0.5, 0.15), 0.03)
+	(ground.mesh as BoxMesh).material = _textured_asset(
+		"ground",
+		Color(0.1, 0.26, 0.08),
+		Color(0.3, 0.5, 0.15),
+		0.03
+	)
 
 	for lane in 3:
 		_build_road(lane)
@@ -158,21 +166,44 @@ func _in_hole(s: float) -> bool:
 			return true
 	return false
 
+func _load_first_resource(base_name: String, exts: PackedStringArray) -> Resource:
+	for ext in exts:
+		var path := "%s/%s.%s" % [ASSETS_DIR, base_name, ext]
+		if ResourceLoader.exists(path):
+			var res := ResourceLoader.load(path)
+			if res != null:
+				return res
+	return null
+
+func _load_road_mesh(lane: int) -> Mesh:
+	var res := _load_first_resource("road_lane_%d" % lane, PackedStringArray(["mesh", "tres", "res"]))
+	if res is Mesh:
+		return res as Mesh
+	return null
+
 func _build_road(lane: int) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var s := 0.0
-	while s < length:
-		var e := minf(s + 2.4, length)
-		if not _in_hole((s + e) / 2.0):
-			var q := [point(lane, s, -HALF), point(lane, s, HALF), point(lane, e, HALF), point(lane, e, -HALF)]
-			for i in [0, 1, 2, 0, 2, 3]:
-				st.set_normal(Vector3.UP)
-				st.add_vertex(q[i])
-		s = e
 	var dirt: Color = Color(0.45, 0.32, 0.2).lerp(COLORS[lane], 0.15)
-	st.set_material(_textured(dirt.darkened(0.3), dirt.lightened(0.15), 0.12))
-	mesh_node(st.commit(), Vector3.ZERO)
+	var road_mat := _textured_asset("road_%d" % lane, dirt.darkened(0.3), dirt.lightened(0.15), 0.12)
+
+	var road_mesh := _load_road_mesh(lane)
+	if road_mesh == null:
+		# احتياط: بناء شبكة الطريق برمجياً عند غياب الملف الجاهز
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var s := 0.0
+		while s < length:
+			var e := minf(s + 2.4, length)
+			if not _in_hole((s + e) / 2.0):
+				var q := [point(lane, s, -HALF), point(lane, s, HALF), point(lane, e, HALF), point(lane, e, -HALF)]
+				for i in [0, 1, 2, 0, 2, 3]:
+					st.set_normal(Vector3.UP)
+					st.add_vertex(q[i])
+			s = e
+		road_mesh = st.commit()
+
+	var road_node := mesh_node(road_mesh, Vector3.ZERO)
+	if road_node.mesh != null and road_node.mesh.get_surface_count() > 0:
+		road_node.material_override = road_mat
 
 	var stones: Array = []
 	var at := 1.0
@@ -225,16 +256,24 @@ func _build_coins_multimesh() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = disc
 	mm.instance_count = coins.size()
-	var rot := Basis().rotated(Vector3.RIGHT, PI / 2.0)
 	for i in coins.size():
 		var c: Dictionary = coins[i]
 		var pos := point(0, c.s, c.d) + Vector3(0, 0.9, 0)
-		mm.set_instance_transform(i, Transform3D(rot, pos))
+		mm.set_instance_transform(i, Transform3D(_coin_rot, pos))
 
-	var mm_node := MultiMeshInstance3D.new()
-	mm_node.multimesh = mm
-	mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mm_node)
+	_coin_mm = MultiMeshInstance3D.new()
+	_coin_mm.multimesh = mm
+	_coin_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_coin_mm)
+
+func reset_coins() -> void:
+	if _coin_mm == null or not is_instance_valid(_coin_mm) or _coin_mm.multimesh == null:
+		return
+	var mm := _coin_mm.multimesh
+	for i in mini(coins.size(), mm.instance_count):
+		var c: Dictionary = coins[i]
+		var pos := point(0, c.s, c.d) + Vector3(0, 0.9, 0)
+		mm.set_instance_transform(i, Transform3D(_coin_rot, pos))
 
 func _build_hazards(lane: int) -> void:
 	for h in hazards:
@@ -399,12 +438,19 @@ void fragment() {
 	water.scale.y = 0.02
 
 func _build_zones() -> void:
-	for zone in [[92.0, Color(0.28, 0.2, 0.2), -1.49], [48.0, Color(0.9, 0.93, 0.98), -1.47]]:
-		var disc := _low(zone[0], zone[0], 0.02)
+	var zone_defs := [
+		["zone_cave", 92.0, Color(0.28, 0.2, 0.2), -1.49],
+		["zone_snow", 48.0, Color(0.9, 0.93, 0.98), -1.47]
+	]
+	for zone in zone_defs:
+		var tex_key: String = zone[0]
+		var radius: float = zone[1]
+		var tint: Color = zone[2]
+		var y_pos: float = zone[3]
+		var disc := _low(radius, radius, 0.02)
 		disc.radial_segments = 32
-		var tint: Color = zone[1]
-		disc.material = _textured(tint.darkened(0.15), tint.lightened(0.08), 0.05)
-		if zone[0] > 60.0:
+		disc.material = _textured_asset(tex_key, tint.darkened(0.15), tint.lightened(0.08), 0.05)
+		if radius > 60.0:
 			var ring := TorusMesh.new()
 			ring.inner_radius = 80.0
 			ring.outer_radius = 92.0
@@ -413,7 +459,7 @@ func _build_zones() -> void:
 			ring.material = disc.material
 			mesh_node(ring, Vector3(0, -1.48, 0)).scale.y = 0.02
 		else:
-			mesh_node(disc, Vector3(0, zone[2], 0))
+			mesh_node(disc, Vector3(0, y_pos, 0))
 
 	for lane in 3:
 		var at := length * 0.55
@@ -434,10 +480,25 @@ func _shader(code: String) -> ShaderMaterial:
 	mat.shader = shader
 	return mat
 
-func _textured(from: Color, to: Color, scale_by: float) -> StandardMaterial3D:
-	var key := "tex_%s_%s_%s" % [from.to_rgba32(), to.to_rgba32(), str(scale_by)]
+func _textured_asset(tex_name: String, from: Color, to: Color, scale_by: float) -> StandardMaterial3D:
+	var key := "tex_%s_%s_%s_%s" % [tex_name, from.to_rgba32(), to.to_rgba32(), str(scale_by)]
 	if _mat_cache.has(key):
 		return _mat_cache[key]
+
+	var mat := StandardMaterial3D.new()
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3.ONE * scale_by
+	mat.roughness = 1.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var tex_res := _load_first_resource(tex_name, PackedStringArray(["webp", "png", "jpg", "jpeg", "tres", "res"]))
+	if tex_res is Texture2D:
+		mat.albedo_texture = tex_res as Texture2D
+		_mat_cache[key] = mat
+		return mat
+
+	# احتياط: توليد NoiseTexture2D على المعالج فقط إذا لم تتوفر صورة جاهزة
 	if _shared_noise == null:
 		_shared_noise = FastNoiseLite.new()
 		_shared_noise.frequency = 0.03
@@ -450,13 +511,7 @@ func _textured(from: Color, to: Color, scale_by: float) -> StandardMaterial3D:
 	texture.seamless = true
 	texture.noise = _shared_noise
 	texture.color_ramp = ramp
-	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = texture
-	mat.uv1_triplanar = true
-	mat.uv1_world_triplanar = true
-	mat.uv1_scale = Vector3.ONE * scale_by
-	mat.roughness = 1.0
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mat_cache[key] = mat
 	return mat
 
@@ -514,3 +569,4 @@ void sky() {
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 55.0
 	add_child(sun)
+
