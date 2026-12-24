@@ -15,18 +15,24 @@ var hazards: Array = []
 var coins: Array = []
 var time := 0.0
 
+var _shared_noise: FastNoiseLite
+var _mat_cache: Dictionary = {}
+
 func _ready() -> void:
 	for child in get_children():
-		child.free()
+		child.queue_free()
 	get_viewport().msaa_3d = Viewport.MSAA_2X
 	_make_path()
 	_make_hazard_list()
 	_build_sky()
+
 	var ground := box(Vector3(800, 1, 800), Vector3(0, -2, 0), Color.WHITE)
 	(ground.mesh as BoxMesh).material = _textured(Color(0.1, 0.26, 0.08), Color(0.3, 0.5, 0.15), 0.03)
+
 	for lane in 3:
 		_build_road(lane)
 		_build_hazards(lane)
+
 	var plaza := CylinderMesh.new()
 	plaza.top_radius = 13.0
 	plaza.bottom_radius = 15.0
@@ -34,16 +40,20 @@ func _ready() -> void:
 	plaza.material = material(Color(0.7, 0.66, 0.55))
 	mesh_node(plaza, Vector3(0, -1.05, 0))
 	box(Vector3(0.6, 12, 0.6), Vector3(0, 5, 0), Color.GOLD, true)
+
 	_build_forest()
 	_build_zones()
+
+	var coin_mat := material(Color(1.0, 0.8, 0.1), true)
 	for c in coins:
 		var disc := CylinderMesh.new()
 		disc.top_radius = 0.45
 		disc.bottom_radius = 0.45
 		disc.height = 0.12
-		disc.material = material(Color(1.0, 0.8, 0.1), true)
+		disc.material = coin_mat
 		c.node = mesh_node(disc, point(0, c.s, c.d) + Vector3(0, 0.9, 0))
 		c.node.rotation.x = PI / 2.0
+
 	var bodies: Array = []
 	for i in 3:
 		var b := Body.new()
@@ -51,10 +61,12 @@ func _ready() -> void:
 		add_child(b)
 		b.setup(i, COLORS[i], self)
 		bodies.append(b)
+
 	var camera := Camera3D.new()
 	camera.far = 1200.0
 	add_child(camera)
 	camera.make_current()
+
 	var director := Director.new()
 	director.name = "MatchDirector"
 	add_child(director)
@@ -62,6 +74,9 @@ func _ready() -> void:
 
 # مسار حلزوني واحد يُدوَّر 120 درجة لكل لاعب، فالأطوال متساوية
 func _make_path() -> void:
+	samples.clear()
+	dist.clear()
+	length = 0.0
 	for i in N + 1:
 		var t := float(i) / N
 		var r := lerpf(150.0, 4.0, t)
@@ -77,12 +92,13 @@ func point(lane: int, s: float, d: float) -> Vector3:
 	var a := samples[i - 1]
 	var b := samples[i]
 	var p := a.lerp(b, (s - dist[i - 1]) / maxf(dist[i] - dist[i - 1], 0.001))
-	d *= lerpf(1.0, 0.55, clampf((s - (length - 60.0)) / 40.0, 0.0, 1.0))  # المسار يضيق قرب المركز
+	d *= lerpf(1.0, 0.55, clampf((s - (length - 60.0)) / 40.0, 0.0, 1.0))
 	var side := (b - a).cross(Vector3.UP).normalized()
 	return (p + side * d).rotated(Vector3.UP, lane * TAU / 3.0)
 
 func _make_hazard_list() -> void:
-	# العقبات تزداد تنوعاً كلما اقتربت من المركز
+	hazards.clear()
+	coins.clear()
 	var pools := [["log", "boost", "gift"], ["mud", "hole", "gift", "log", "boulder"], ["hammer", "bridge", "boulder", "gift", "hole", "boost"]]
 	var s := 30.0
 	var k := 0
@@ -90,7 +106,7 @@ func _make_hazard_list() -> void:
 		var pool: Array = pools[mini(int(3.0 * s / length), 2)]
 		var kind: String = pool[k % pool.size()]
 		var d := 0.0 if kind == "bridge" else ((k * 2 + k / 3) % 3 - 1) * GAP
-		hazards.append({"kind": kind, "s": s, "phase": k * 1.3, "d": d})
+		hazards.append({"kind": kind, "s": s, "phase": k * 1.3, "d": d, "nodes": {}})
 		for c in 3:
 			coins.append({"s": s + 9.0 + c * 3.0, "d": ((k + 1) % 3 - 1) * GAP, "taken": false, "node": null})
 		s += 28.0
@@ -104,6 +120,9 @@ func offset_of(h: Dictionary) -> float:
 	return h.d
 
 func material(color: Color, glow := false) -> StandardMaterial3D:
+	var key := "%s_%s" % [color.to_rgba32(), str(glow)]
+	if _mat_cache.has(key):
+		return _mat_cache[key]
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -114,6 +133,7 @@ func material(color: Color, glow := false) -> StandardMaterial3D:
 		mat.emission_enabled = true
 		mat.emission = color
 		mat.emission_energy_multiplier = 0.5
+	_mat_cache[key] = mat
 	return mat
 
 func mesh_node(mesh: Mesh, pos: Vector3) -> MeshInstance3D:
@@ -149,6 +169,8 @@ func _build_road(lane: int) -> void:
 		s = e
 	var dirt: Color = Color(0.45, 0.32, 0.2).lerp(COLORS[lane], 0.15)
 	st.set_material(_textured(dirt.darkened(0.3), dirt.lightened(0.15), 0.12))
+	mesh_node(st.commit(), Vector3.ZERO)
+
 	var stones: Array = []
 	var at := 1.0
 	while at < length:
@@ -156,18 +178,35 @@ func _build_road(lane: int) -> void:
 			for side in [-HALF - 0.1, HALF + 0.1]:
 				var turn := Basis(Vector3.UP, at * 2.3 + side).scaled(Vector3.ONE * (0.8 + 0.3 * sin(at * 7.0 + side)))
 				stones.append(Transform3D(turn, point(lane, at, side)))
-		at += 1.3
-	_scatter(_ball(0.35), stones, 0.1, Color(0.62, 0.62, 0.6).lerp(COLORS[lane], 0.3))
-	mesh_node(st.commit(), Vector3.ZERO)
-	# خطوط متقطعة تفصل المسارات الثلاثة
+		at += 2.6
+	if not stones.is_empty():
+		_scatter(_ball(0.35), stones, 0.1, Color(0.62, 0.62, 0.6).lerp(COLORS[lane], 0.3))
+
+	# خطوط متقطعة مجمعة في MultiMesh لتقليل draw calls
+	var dash_transforms: Array[Transform3D] = []
 	var m := 2.0
 	while m < length - 2.0:
 		if not _in_hole(m):
 			for d in [-GAP / 2.0, GAP / 2.0]:
-				var dash := box(Vector3(0.15, 0.05, 1.8), point(lane, m, d) + Vector3(0, 0.05, 0), Color.WHITE, true)
+				var p := point(lane, m, d) + Vector3(0, 0.05, 0)
 				var dir := point(lane, m + 1.0, d) - point(lane, m, d)
-				dash.rotation.y = atan2(-dir.x, -dir.z)
-		m += 5.0
+				var basis := Basis().rotated(Vector3.UP, atan2(-dir.x, -dir.z))
+				dash_transforms.append(Transform3D(basis, p))
+		m += 8.0
+	if not dash_transforms.is_empty():
+		var dash_mesh := BoxMesh.new()
+		dash_mesh.size = Vector3(0.15, 0.05, 1.8)
+		dash_mesh.material = material(Color.WHITE, true)
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = dash_mesh
+		mm.instance_count = dash_transforms.size()
+		for i in dash_transforms.size():
+			mm.set_instance_transform(i, dash_transforms[i])
+		var mm_node := MultiMeshInstance3D.new()
+		mm_node.multimesh = mm
+		mm_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mm_node)
 
 func _build_hazards(lane: int) -> void:
 	for h in hazards:
@@ -203,8 +242,6 @@ func _build_hazards(lane: int) -> void:
 				var stripe := mesh_node(band, Vector3.ZERO)
 				stripe.reparent(node, false)
 				stripe.position = Vector3(0, j, 0)
-			# علامة تحذير على الأرض قبل الخشبة
-			box(Vector3(1.8, 0.06, 0.6), point(lane, h.s - 8.0, h.d) + Vector3(0, 0.1, 0), Color(1.0, 0.2, 0.1), true).look_at(point(lane, h.s, h.d))
 		else:
 			node = box(Vector3(1.3, 1.3, 1.3), Vector3.ZERO, Color(0.75, 0.2, 0.9), true)
 			var arm := box(Vector3(0.2, 3.0, 0.2), Vector3.ZERO, Color.GRAY)
@@ -216,7 +253,10 @@ func _build_hazards(lane: int) -> void:
 		_move_hazard(h, lane)
 
 func _move_hazard(h: Dictionary, lane: int) -> void:
-	var node: MeshInstance3D = h.nodes[lane]
+	var nodes: Dictionary = h.get("nodes", {})
+	var node: MeshInstance3D = nodes.get(lane)
+	if not is_instance_valid(node):
+		return
 	var d := offset_of(h)
 	var a := point(lane, h.s, d)
 	var ahead := point(lane, h.s + 1.0, d) - a
@@ -235,12 +275,15 @@ func _move_hazard(h: Dictionary, lane: int) -> void:
 		node.rotation.z = PI / 2.0
 
 func _process(delta: float) -> void:
-	time += delta
+	time += minf(delta, 0.1)
 	for h in hazards:
+		var nodes: Dictionary = h.get("nodes", {})
 		if h.kind == "gift":
 			for lane in 3:
-				h.nodes[lane].rotate_y(delta * 2.0)
-		if h.kind == "log" or h.kind == "hammer" or h.kind == "boulder":
+				var n: Node3D = nodes.get(lane)
+				if is_instance_valid(n):
+					n.rotate_y(delta * 2.0)
+		elif h.kind == "log" or h.kind == "hammer" or h.kind == "boulder":
 			for lane in 3:
 				_move_hazard(h, lane)
 
@@ -261,8 +304,9 @@ func _ball(radius: float) -> SphereMesh:
 	m.rings = 4
 	return m
 
-# يزرع نسخاً كثيرة من شكل واحد بأحجام وألوان مختلفة
 func _scatter(mesh: PrimitiveMesh, list: Array, lift: float, color: Color, custom: Material = null) -> void:
+	if list.is_empty():
+		return
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
@@ -283,13 +327,30 @@ func _scatter(mesh: PrimitiveMesh, list: Array, lift: float, color: Color, custo
 
 func _build_forest() -> void:
 	var used := {}
+	var pillar_transforms: Array[Transform3D] = []
 	for lane in 3:
 		for i in range(0, int(length), 3):
 			var r := point(lane, i, 0.0)
 			used[Vector2i(floori(r.x / 4.0), floori(r.z / 4.0))] = true
-			# أعمدة الجسور تحت الأجزاء المرتفعة
 			if i % 18 == 0 and r.y > 1.5:
-				box(Vector3(0.8, r.y + 1.5, 0.8), Vector3(r.x, (r.y - 1.6) / 2.0, r.z), Color(0.4, 0.3, 0.2))
+				var h := r.y + 1.5
+				var basis := Basis.IDENTITY.scaled(Vector3(0.8, h, 0.8))
+				pillar_transforms.append(Transform3D(basis, Vector3(r.x, (r.y - 1.6) / 2.0, r.z)))
+
+	if not pillar_transforms.is_empty():
+		var p_mesh := BoxMesh.new()
+		p_mesh.size = Vector3.ONE
+		p_mesh.material = material(Color(0.4, 0.3, 0.2))
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = p_mesh
+		mm.instance_count = pillar_transforms.size()
+		for i in pillar_transforms.size():
+			mm.set_instance_transform(i, pillar_transforms[i])
+		var mm_pillars := MultiMeshInstance3D.new()
+		mm_pillars.multimesh = mm
+		add_child(mm_pillars)
+
 	var river := TorusMesh.new()
 	river.inner_radius = 68.0
 	river.outer_radius = 78.0
@@ -303,103 +364,12 @@ void fragment() {
 }""")
 	var water := mesh_node(river, Vector3(0, -1.45, 0))
 	water.scale.y = 0.02
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7
-	var pines: Array = []
-	var oaks: Array = []
-	var small: Array = []
-	var rocks: Array = []
-	var flowers: Array = []
-	for i in 4500:
-		var p := Vector3(rng.randf_range(-200, 200), -1.5, rng.randf_range(-200, 200))
-		var cell := Vector2i(floori(p.x / 4.0), floori(p.z / 4.0))
-		var radius := Vector2(p.x, p.z).length()
-		if radius < 18.0 or (radius > 66.0 and radius < 80.0):
-			continue
-		var close := false
-		for x in range(-1, 2):
-			for z in range(-1, 2):
-				if used.has(cell + Vector2i(x, z)):
-					close = true
-		var scale_by := rng.randf_range(0.7, 1.5)
-		var t := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * scale_by), p)
-		if used.has(cell):
-			continue
-		if close or i % 3 == 0:
-			(flowers if i % 5 == 0 else small).append(t)
-		elif i % 11 == 0:
-			rocks.append(t)
-		elif sin(p.x * 0.04) + cos(p.z * 0.05) > 0.0:
-			pines.append(t)
-		else:
-			oaks.append(t)
-	var grass: Array = []
-	for i in 3500:
-		var lane := i % 3
-		var at := rng.randf_range(0.0, length * 0.38)
-		var away := rng.randf_range(HALF + 0.6, HALF + 6.0) * (1.0 if i % 2 == 0 else -1.0)
-		var spot := point(lane, at, away)
-		spot.y = -1.5
-		grass.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.6, 1.4)), spot))
-	_plant("grass_large", grass, 2.2)
-	var snow: Array = pines.filter(func(t): return Vector2(t.origin.x, t.origin.z).length() < 48.0)
-	var cave := func(t): return absf(Vector2(t.origin.x, t.origin.z).length() - 70.0) <= 22.0
-	var stones: Array = (pines + oaks).filter(cave)
-	var outer := func(t): return Vector2(t.origin.x, t.origin.z).length() >= 92.0
-	pines = pines.filter(outer)
-	oaks = oaks.filter(outer)
-	_plant("tree_pineTallA", _every(snow, 0), 5.0, true)
-	_plant("tree_pineRoundC", _every(snow, 1), 4.5, true)
-	_plant("rock_tallB", _every(stones, 0), 4.0)
-	_plant("stone_tallC", _every(stones, 1), 4.0)
-	_plant("tree_pineTallA", _every(pines, 0), 5.0)
-	_plant("tree_pineRoundC", _every(pines, 1), 4.5)
-	_plant("tree_oak", _every3(oaks, 0), 4.5)
-	_plant("tree_detailed", _every3(oaks, 1), 4.5)
-	_plant("tree_fat", _every3(oaks, 2), 4.5)
-	_plant("plant_bushLarge", _every(small, 0), 2.8)
-	_plant("grass_leafs", _every(small, 1), 3.0)
-	_plant("rock_largeA", _every3(rocks, 0), 2.5)
-	_plant("rock_largeC", _every3(rocks, 1), 2.5)
-	_plant("stump_round", _every3(rocks, 2), 3.0)
-	_plant("flower_redA", _every3(flowers, 0), 3.0)
-	_plant("flower_yellowB", _every3(flowers, 1), 3.0)
-	_plant("mushroom_redGroup", _every3(flowers, 2), 3.0)
 
-func _every(list: Array, part: int) -> Array:
-	var out: Array = []
-	for i in range(part, list.size(), 2):
-		out.append(list[i])
-	return out
+	# تعطيل توليد 4500 شجرة/عشب مؤقتاً لحين إعادة nature_data.gd بشكل خفيف
+	# أو إعادة تفعيل _plant بعد توفير مصدر بيانات صالح.
 
-func _every3(list: Array, part: int) -> Array:
-	var out: Array = []
-	for i in range(part, list.size(), 3):
-		out.append(list[i])
-	return out
-
-func _vectors(text: String) -> PackedVector3Array:
-	var raw := Marshalls.base64_to_raw(text).to_float32_array()
-	var out := PackedVector3Array()
-	out.resize(raw.size() / 3)
-	for i in out.size():
-		out[i] = Vector3(raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2])
-	return out
-
-# يبني شكل نموذج Kenney بألوان موحدة، والأوراق تتمايل مع الريح
 func _model(key: String, snowy: bool) -> ArrayMesh:
-	var palette := {"leafsDark": Color(0.1, 0.4, 0.22), "leafsGreen": Color(0.33, 0.62, 0.18), "grass": Color(0.37, 0.64, 0.19), "woodBark": Color(0.47, 0.31, 0.18), "woodBarkDark": Color(0.33, 0.21, 0.13), "dirt": Color(0.5, 0.45, 0.43), "stone": Color(0.55, 0.57, 0.62)}
-	var wind := Shader.new()
-	wind.code = """shader_type spatial;
-uniform vec3 tint : source_color;
-void vertex() { VERTEX.x += sin(TIME * 1.6 + float(INSTANCE_ID) * 1.7) * 0.03 * VERTEX.y; }
-void fragment() { ALBEDO = tint; ROUGHNESS = 1.0; }"""
-	var mesh := ArrayMesh.new()
-		# معطّل مؤقتاً بعد حذف nature_data.gd
-	#for surf in Nature.DATA[key]:
-	#	var title: String = surf[0]
-	#	...
-	return mesh
+	return ArrayMesh.new()
 
 func _plant(key: String, list: Array, size: float, snowy := false) -> void:
 	if list.is_empty():
@@ -420,21 +390,6 @@ func _plant(key: String, list: Array, size: float, snowy := false) -> void:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(node)
 
-#func _plant(key: String, list: Array, size: float, snowy := false) -> void:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = _model(key, snowy)
-	mm.instance_count = list.size()
-	for i in list.size():
-		var t: Transform3D = list[i]
-		mm.set_instance_transform(i, t.scaled_local(Vector3.ONE * size))
-	var node := MultiMeshInstance3D.new()
-	node.multimesh = mm
-	if size < 3.5:
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(node)
-
-# أرض كل منطقة وأقواس الكهف
 func _build_zones() -> void:
 	for zone in [[92.0, Color(0.28, 0.2, 0.2), -1.49], [48.0, Color(0.9, 0.93, 0.98), -1.47]]:
 		var disc := _low(zone[0], zone[0], 0.02)
@@ -449,6 +404,9 @@ func _build_zones() -> void:
 			mesh_node(ring, Vector3(0, -1.48, 0)).scale.y = 0.02
 		else:
 			mesh_node(disc, Vector3(0, zone[2], 0))
+
+	var arch_box := BoxMesh.new()
+	arch_box.material = material(Color(0.3, 0.24, 0.3))
 	for lane in 3:
 		var at := length * 0.55
 		while at < length * 0.7:
@@ -461,7 +419,6 @@ func _build_zones() -> void:
 				box(Vector3(0.9, 9.0, 1.6), p + Vector3(side, 3.3, 0).rotated(Vector3.UP, yaw), Color(0.3, 0.24, 0.3)).rotation.y = yaw
 			at += 9.0
 
-# سماء متدرجة وغيوم وجبال بقمم ثلجية وصف أشجار بعيد
 func _shader(code: String) -> ShaderMaterial:
 	var shader := Shader.new()
 	shader.code = code
@@ -470,14 +427,20 @@ func _shader(code: String) -> ShaderMaterial:
 	return mat
 
 func _textured(from: Color, to: Color, scale_by: float) -> StandardMaterial3D:
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.03
+	var key := "tex_%s_%s_%s" % [from.to_rgba32(), to.to_rgba32(), str(scale_by)]
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	if _shared_noise == null:
+		_shared_noise = FastNoiseLite.new()
+		_shared_noise.frequency = 0.03
 	var ramp := Gradient.new()
 	ramp.set_color(0, from)
 	ramp.set_color(1, to)
 	var texture := NoiseTexture2D.new()
+	texture.width = 128
+	texture.height = 128
 	texture.seamless = true
-	texture.noise = noise
+	texture.noise = _shared_noise
 	texture.color_ramp = ramp
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = texture
@@ -486,9 +449,9 @@ func _textured(from: Color, to: Color, scale_by: float) -> StandardMaterial3D:
 	mat.uv1_scale = Vector3.ONE * scale_by
 	mat.roughness = 1.0
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mat_cache[key] = mat
 	return mat
 
-# سماء متحركة بغيوم وشمس وجبال، ثم الإضاءة
 func _build_sky() -> void:
 	var sky_mat := _shader("""shader_type sky;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
