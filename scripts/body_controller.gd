@@ -199,13 +199,13 @@ func step(delta: float) -> void:
 				s = h.s + 2.5  # يكمل بعد الفجوة، والعقوبة هي فقدان السرعة
 				speed = 0.0
 				sfx = "hit"
-			shook = 0.5
 				shook = 0.5
 				boost = 0.0
 				break
 		elif safe <= 0.0 and shield <= 0.0 and absf(offset - track.offset_of(h)) < 1.3:
 			speed *= 0.25
 			sfx = "hit"
+			shook = 0.5
 			boost = 0.0
 			safe = 1.2
 	if controlled:
