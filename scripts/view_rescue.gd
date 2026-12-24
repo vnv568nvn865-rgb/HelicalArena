@@ -3,7 +3,7 @@ extends Node3D
 const HALF := 4.0
 const GAP := 2.6
 const N := 1100
-const Nature := preload("res://scripts/nature_data.gd")
+#const Nature := preload("res://scripts/nature_data.gd")
 const Body := preload("res://scripts/body_controller.gd")
 const Director := preload("res://scripts/match_director.gd")
 const COLORS := [Color(0.95, 0.2, 0.2), Color(0.2, 0.5, 1.0), Color(1.0, 0.85, 0.1)]
