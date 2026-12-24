@@ -1,6 +1,7 @@
 extends Node3D
 
 const BASE := 11.0
+const SLOPE_STEP := 0.35
 
 var lane := 0
 var track
@@ -29,6 +30,9 @@ var spring := 0.0
 var slowed := 0.0
 var bubble: MeshInstance3D
 var marker: MeshInstance3D
+
+var _cached_slope_s := -999999.0
+var _cached_slope := 0.0
 
 func setup(index: int, color: Color, owner_track) -> void:
 	lane = index
@@ -150,6 +154,8 @@ func reset() -> void:
 	slowed = 0.0
 	sfx = ""
 	steer = 0.0
+	_cached_slope_s = -999999.0
+	_cached_slope = 0.0
 	_apply(1.0)
 
 func dash() -> void:
@@ -165,6 +171,14 @@ func jump() -> void:
 
 func move(dir: int) -> void:
 	slot = clampi(slot + dir, -1, 1)
+
+func _get_slope() -> float:
+	if absf(s - _cached_slope_s) >= SLOPE_STEP:
+		var p_now: Vector3 = track.point(lane, s, 0.0)
+		var p_next: Vector3 = track.point(lane, s + 1.0, 0.0)
+		_cached_slope = p_next.y - p_now.y
+		_cached_slope_s = s
+	return _cached_slope
 
 func step(delta: float) -> void:
 	if track == null:
@@ -193,10 +207,8 @@ func step(delta: float) -> void:
 	if height <= 0.0:
 		rise = 0.0
 
-	# المنحدر: الصعود يبطئ والنزول يسرّع
-	var p_now: Vector3 = track.point(lane, s, 0.0)
-	var p_next: Vector3 = track.point(lane, s + 1.0, 0.0)
-	var slope: float = p_next.y - p_now.y
+	# المنحدر بكاش قصير المدى: الصعود يبطئ والنزول يسرّع
+	var slope := _get_slope()
 	var target := clampf(BASE - slope * 18.0, 6.0, 17.0)
 	if boost > 0.0:
 		target = 21.0
@@ -281,9 +293,10 @@ func _apply(delta: float) -> void:
 	if track == null:
 		return
 	var a: Vector3 = track.point(lane, s, offset)
-	var ahead: Vector3 = track.point(lane, s + 1.0, offset) - a
+	var look_s := minf(s + 1.0, float(track.length) if "length" in track else s + 1.0)
+	var ahead: Vector3 = track.point(lane, look_s, offset) - a
 	position = a + Vector3(0, height, 0)
-	if ahead.length_squared() > 0.01:
+	if ahead.length_squared() > 0.0001:
 		rotation.y = lerp_angle(rotation.y, atan2(-ahead.x, -ahead.z), minf(delta * 10.0, 1.0))
 	if pivot != null and is_instance_valid(pivot):
 		pivot.rotation.z = lerpf(pivot.rotation.z, -steer * 0.3, minf(delta * 8.0, 1.0))
@@ -295,9 +308,10 @@ func _apply(delta: float) -> void:
 		bubble.visible = shield > 0.0
 	stride += delta * speed * 1.1
 	var swing := sin(stride) * clampf(speed / 11.0, 0.0, 1.0)
+	var is_air := height > 0.1
 	for i in limbs.size():
 		var limb_node: Node3D = limbs[i]
 		if not is_instance_valid(limb_node):
 			continue
 		var turn := swing if i == 0 or i == 3 else -swing
-		limb_node.rotation.x = 1.2 if height > 0.1 else turn
+		limb_node.rotation.x = 1.2 if is_air else turn
