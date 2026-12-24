@@ -420,7 +420,7 @@ func _plant(key: String, list: Array, size: float, snowy := false) -> void:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(node)
 
-func _plant(key: String, list: Array, size: float, snowy := false) -> void:
+#func _plant(key: String, list: Array, size: float, snowy := false) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = _model(key, snowy)
