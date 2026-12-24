@@ -2,7 +2,7 @@ extends Node
 
 const ROUND := 180.0
 const SWAP_EVERY := 15.0
-const NAMES := ["R", "G", "Y"]
+const NAMES := ["R", "B", "Y"]
 
 var bodies: Array
 var camera: Camera3D
@@ -28,7 +28,7 @@ func setup(list: Array, cam: Camera3D, palette: Array) -> void:
 	hud = _label(32)
 	warn = _label(44)
 	result = _label(48)
-	for key in ["LEFT", "RIGHT", "DASH", "SWAP", "CAM VIEW", "RESTART", "DELAY +5s", "RUSH -5s"]:
+	for key in ["LEFT", "RIGHT", "DASH", "SWAP", "CAM VIEW", "RESTART", "DELAY +5s", "RUSH -5s", "JUMP"]:
 		var panel := ColorRect.new()
 		panel.color = Color(1, 1, 1, 0.18)
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -70,6 +70,8 @@ func _layout() -> void:
 	_put("DELAY +5s", Vector2(left, bottom - u * 0.6 - 15.0), Vector2(big.x, u * 0.6))
 	_put("RUSH -5s", Vector2(left2, bottom - u * 0.6 - 15.0), Vector2(big.x, u * 0.6))
 	_put("DASH", Vector2(right, bottom), big)
+	_put("JUMP", Vector2((v.x - big.x) / 2.0, bottom), big)
+	buttons["JUMP"].color = Color(0.1, 0.8, 0.3, 0.7)
 	_put("SWAP", Vector2(right, bottom - u - 15.0), big)
 	_put("CAM VIEW", Vector2(right, my), Vector2(big.x, u * 0.6))
 	_put("RESTART", Vector2(right, my + u * 0.6 + 10.0), Vector2(big.x, u * 0.6))
@@ -120,9 +122,11 @@ func _press(finger: int, pos: Vector2) -> void:
 			continue
 		fingers[finger] = key
 		if key == "CAM VIEW":
-			view = (view + 1) % 3
+			view = (view + 1) % 2
 		elif key == "RESTART":
 			restart()
+		elif not over and key == "JUMP":
+			bodies[active].jump()
 		elif not over and key == "DASH":
 			bodies[active].dash()
 		elif not over and key == "SWAP":
@@ -144,7 +148,9 @@ func _physics_process(delta: float) -> void:
 			b.step(delta)
 		warn.text = "SWAP IN %d" % ceili(swap_left) if swap_left <= 3.0 else ""
 		warn.modulate = Color.ORANGE
-		if time_left <= 0.0:
+		for i in 3:
+			_push(bodies[i], bodies[(i + 1) % 3])
+		if time_left <= 0.0 or _ranking()[0].s >= _ranking()[0].track.length:
 			_finish()
 	_camera(delta)
 	_hud()
@@ -158,8 +164,15 @@ func _hud() -> void:
 	var t := ceili(maxf(time_left, 0.0))
 	var parts: Array = []
 	for b in _ranking():
-		parts.append("%s:%d" % [NAMES[b.lane], b.laps()])
-	hud.text = "%d:%02d   SWAP %d\n%s\nYOU: %s" % [t / 60, t % 60, ceili(swap_left), " > ".join(parts), NAMES[active]]
+		parts.append("%s %d%%" % [NAMES[b.lane], int(100.0 * b.s / b.track.length)])
+	hud.text = "v3   %d:%02d   SWAP %d\n%s\nYOU: %s" % [t / 60, t % 60, ceili(swap_left), " > ".join(parts), NAMES[active]]
+
+func _push(a, b) -> void:
+	var gap: Vector3 = a.position - b.position
+	if gap.length() < 1.4:
+		var side := 1.0 if gap.dot(a.global_transform.basis.x) >= 0.0 else -1.0
+		a.offset = clampf(a.offset + side * 0.15, -1.8, 1.8)
+		b.offset = clampf(b.offset - side * 0.15, -1.8, 1.8)
 
 func _finish() -> void:
 	over = true
@@ -167,18 +180,17 @@ func _finish() -> void:
 	var order := _ranking()
 	var text := "WINNER: %s\n" % NAMES[order[0].lane]
 	for b in order:
-		text += "\n%s   laps %d   %d m" % [NAMES[b.lane], b.laps(), int(b.s)]
+		text += "\n%s   %d m" % [NAMES[b.lane], int(b.s)]
 	result.text = text
 	result.modulate = colors[order[0].lane]
 	buttons["RESTART"].get_child(0).text = "PLAY AGAIN"
 
 func _camera(delta: float) -> void:
 	var b: Node3D = bodies[active]
-	var goal := Vector3(0, 60, 25)
+	var goal := Vector3(0, 230, 110)
 	var look := Vector3.ZERO
-	if view < 2:
-		var back := b.global_transform.basis.z
-		goal = b.position + back * (8.0 if view == 0 else 14.0) + Vector3(0, 5.0 if view == 0 else 14.0, 0)
-		look = b.position - back * 4.0
-	camera.position = camera.position.lerp(goal, minf(delta * 6.0, 1.0))
+	if view == 0:
+		goal = b.position + b.global_transform.basis.z * 9.0 + Vector3(0, 5.5, 0)
+		look = b.position + Vector3(0, 1.0, 0)
+	camera.position = camera.position.lerp(goal, minf(delta * 5.0, 1.0))
 	camera.look_at(look)

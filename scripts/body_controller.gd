@@ -80,7 +80,7 @@ func step(delta: float) -> void:
 			boost = maxf(boost, 0.8)
 		elif h.kind == "hole":
 			if height <= 0.0:
-				s = maxf(h.s - 12.0, 0.0)
+				s = h.s + 2.5  # يكمل بعد الفجوة، والعقوبة هي فقدان السرعة
 				speed = 0.0
 				boost = 0.0
 				break
@@ -96,7 +96,7 @@ func _think() -> void:
 		var ahead: float = h.s - s
 		if ahead < 0.0 or ahead > 8.0:
 			continue
-		if (h.kind == "hole" or h.kind == "log") and ahead < speed * 0.3:
+		if (h.kind == "hole" or h.kind == "log") and ahead < maxf(speed * 0.3, 2.0):
 			jump()
 		elif h.kind == "hammer":
 			steer = -1.0 if track.offset_of(h) > offset else 1.0
