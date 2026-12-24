@@ -4,7 +4,7 @@ const ROUND := 180.0
 const NAMES := ["YOU", "BLUE", "YELLOW"]
 const SHOP := [["CAP", 10], ["CROWN", 30], ["PARTY HAT", 20]]
 const SFX_DIR := "res://assets/sfx"
-const AUDIO_EXTS := PackedStringArray(["ogg", "wav", "mp3"])
+const AUDIO_EXTS := ["ogg", "wav", "mp3"]
 
 var bodies: Array = []
 var camera: Camera3D
